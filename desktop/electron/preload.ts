@@ -1,0 +1,25 @@
+import { contextBridge, ipcRenderer } from "electron";
+
+export interface RuntimeConfig {
+  localApiToken: string;
+  localAgentUrl: string;
+  cloudHelperUrl: string;
+}
+
+export interface DesktopSession {
+  accessToken: string;
+  expiresAt: string;
+  cachedAt?: number;
+  user: {
+    user_id: string;
+    email: string;
+    role: "admin" | "student";
+  };
+}
+
+contextBridge.exposeInMainWorld("desktopBridge", {
+  getRuntimeConfig: (): Promise<RuntimeConfig> => ipcRenderer.invoke("runtime:get-config"),
+  saveSession: (session: DesktopSession): Promise<{ ok: boolean }> => ipcRenderer.invoke("session:save", session),
+  loadCachedSession: (): Promise<DesktopSession | null> => ipcRenderer.invoke("session:load"),
+  clearSession: (): Promise<{ ok: boolean }> => ipcRenderer.invoke("session:clear"),
+});

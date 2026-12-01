@@ -1,0 +1,231 @@
+import { app, BrowserWindow, ipcMain, safeStorage } from "electron";
+import { ChildProcess, spawn } from "node:child_process";
+import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+
+const LOCAL_AGENT_PORT = process.env.LOCAL_AGENT_PORT || "18765";
+const LOCAL_AGENT_URL = `http://127.0.0.1:${LOCAL_AGENT_PORT}`;
+const CLOUD_HELPER_URL = (process.env.CLOUD_HELPER_URL || "http://127.0.0.1:8080").replace(/\/+$/, "");
+const OFFLINE_CACHE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
+
+// Generate random 32-byte token per Electron launch for X-Local-Token protection.
+const LOCAL_API_TOKEN = crypto.randomBytes(32).toString("hex");
+
+interface CachedSession {
+  accessToken: string;
+  expiresAt: string;
+  cachedAt: number;
+  user: {
+    user_id: string;
+    email: string;
+    role: "admin" | "student";
+  };
+}
+
+let sidecarProcess: ChildProcess | null = null;
+let mainWindow: BrowserWindow | null = null;
+
+function getSessionCachePath(): string {
+  return path.join(app.getPath("userData"), "session-cache.enc");
+}
+
+function getFallbackSecret(): Buffer {
+  const keyPath = path.join(app.getPath("userData"), ".session.key");
+  if (fs.existsSync(keyPath)) {
+    return Buffer.from(fs.readFileSync(keyPath, "utf8").trim(), "hex");
+  }
+  const key = crypto.randomBytes(32);
+  fs.mkdirSync(path.dirname(keyPath), { recursive: true });
+  fs.writeFileSync(keyPath, key.toString("hex"), { mode: 0o600 });
+  return key;
+}
+
+function encryptPayload(plaintext: string): Buffer {
+  if (safeStorage.isEncryptionAvailable()) {
+    return Buffer.concat([Buffer.from("SAFE:"), safeStorage.encryptString(plaintext)]);
+  }
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv("aes-256-gcm", getFallbackSecret(), iv);
+  const encrypted = Buffer.concat([cipher.update(plaintext, "utf8"), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return Buffer.concat([Buffer.from("AESG:"), iv, tag, encrypted]);
+}
+
+function decryptPayload(blob: Buffer): string | null {
+  try {
+    const header = blob.subarray(0, 5).toString("utf8");
+    const body = blob.subarray(5);
+    if (header === "SAFE:" && safeStorage.isEncryptionAvailable()) {
+      return safeStorage.decryptString(body);
+    }
+    if (header === "AESG:" && body.length > 28) {
+      const iv = body.subarray(0, 12);
+      const tag = body.subarray(12, 28);
+      const ciphertext = body.subarray(28);
+      const decipher = crypto.createDecipheriv("aes-256-gcm", getFallbackSecret(), iv);
+      decipher.setAuthTag(tag);
+      return Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString("utf8");
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+function saveSessionCache(session: Omit<CachedSession, "cachedAt">): void {
+  const payload: CachedSession = {
+    ...session,
+    cachedAt: Date.now(),
+  };
+  const cachePath = getSessionCachePath();
+  fs.mkdirSync(path.dirname(cachePath), { recursive: true });
+  fs.writeFileSync(cachePath, encryptPayload(JSON.stringify(payload)));
+}
+
+function loadSessionCache(): CachedSession | null {
+  const cachePath = getSessionCachePath();
+  if (!fs.existsSync(cachePath)) {
+    return null;
+  }
+  const raw = decryptPayload(fs.readFileSync(cachePath));
+  if (!raw) {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(raw) as CachedSession;
+    if (!parsed.accessToken || !parsed.cachedAt) {
+      return null;
+    }
+    if (Date.now() - parsed.cachedAt > OFFLINE_CACHE_MAX_AGE_MS) {
+      clearSessionCache();
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function clearSessionCache(): void {
+  const cachePath = getSessionCachePath();
+  if (fs.existsSync(cachePath)) {
+    fs.rmSync(cachePath, { force: true });
+  }
+}
+
+function startLocalAgentSidecar(): void {
+  const dataDir = path.join(app.getPath("userData"), "local_agent_data");
+  fs.mkdirSync(dataDir, { recursive: true });
+
+  const env = {
+    ...process.env,
+    LOCAL_API_TOKEN,
+    LOCAL_AGENT_PORT,
+    LOCAL_AGENT_DATA_DIR: dataDir,
+    CLOUD_HELPER_URL,
+  };
+
+  const localAgentDir = app.isPackaged
+    ? path.join(process.resourcesPath, "local_agent")
+    : path.resolve(__dirname, "..", "local_agent");
+
+  const venvPython = path.join(localAgentDir, ".venv", "Scripts", "python.exe");
+  const pythonBin = fs.existsSync(venvPython) ? venvPython : "python";
+
+  sidecarProcess = spawn(
+    pythonBin,
+    ["-m", "uvicorn", "app.main:create_app", "--factory", "--host", "127.0.0.1", "--port", LOCAL_AGENT_PORT],
+    {
+      cwd: localAgentDir,
+      env,
+      stdio: "pipe",
+      windowsHide: true,
+    }
+  );
+
+  sidecarProcess.on("exit", () => {
+    sidecarProcess = null;
+  });
+}
+
+function stopLocalAgentSidecar(): void {
+  if (!sidecarProcess || sidecarProcess.killed) {
+    return;
+  }
+  if (process.platform === "win32" && sidecarProcess.pid) {
+    spawn("taskkill", ["/PID", String(sidecarProcess.pid), "/T", "/F"], { windowsHide: true });
+  } else {
+    sidecarProcess.kill("SIGTERM");
+  }
+  sidecarProcess = null;
+}
+
+function createMainWindow(): void {
+  mainWindow = new BrowserWindow({
+    width: 1440,
+    height: 900,
+    minWidth: 1180,
+    minHeight: 720,
+    title: "期末复习 AI 助教",
+    backgroundColor: "#f8fafc",
+    webPreferences: {
+      preload: path.join(__dirname, "preload.js"),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  });
+
+  const devUrl = process.env.VITE_DEV_SERVER_URL;
+  if (devUrl) {
+    void mainWindow.loadURL(devUrl);
+  } else {
+    const rendererIndex = path.resolve(__dirname, "..", "renderer", "dist", "index.html");
+    void mainWindow.loadFile(rendererIndex);
+  }
+
+  mainWindow.on("closed", () => {
+    mainWindow = null;
+  });
+}
+
+ipcMain.handle("runtime:get-config", () => ({
+  localApiToken: LOCAL_API_TOKEN,
+  localAgentUrl: LOCAL_AGENT_URL,
+  cloudHelperUrl: CLOUD_HELPER_URL,
+}));
+
+ipcMain.handle("session:save", (_event, session: Omit<CachedSession, "cachedAt">) => {
+  saveSessionCache(session);
+  return { ok: true };
+});
+
+ipcMain.handle("session:load", () => loadSessionCache());
+
+ipcMain.handle("session:clear", () => {
+  clearSessionCache();
+  return { ok: true };
+});
+
+void app.whenReady().then(() => {
+  startLocalAgentSidecar();
+  createMainWindow();
+
+  app.on("activate", () => {
+    if (BrowserWindow.getAllWindows().length === 0) {
+      createMainWindow();
+    }
+  });
+});
+
+app.on("before-quit", () => {
+  stopLocalAgentSidecar();
+});
+
+app.on("window-all-closed", () => {
+  stopLocalAgentSidecar();
+  if (process.platform !== "darwin") {
+    app.quit();
+  }
+});

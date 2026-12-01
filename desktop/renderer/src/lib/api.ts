@@ -1,0 +1,335 @@
+import type {
+  ApiErrorPayload,
+  ChapterItem,
+  ChatResponse,
+  DesktopSession,
+  LLMSettings,
+  LocalTaskStatus,
+  MaterialCategory,
+  MaterialItem,
+  PromptPackResponse,
+  QuizQuestion,
+  QuizSubmitResponse,
+  RegisterConfig,
+  RuntimeConfig,
+  SubjectItem,
+  SystemStatus,
+} from "./types";
+
+const SESSION_STORAGE_KEY = "exam_prep_cached_session_v1";
+const OFFLINE_CACHE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+
+export class ApiClientError extends Error {
+  status: number;
+  errorCode: string;
+  detail?: unknown;
+
+  constructor(status: number, payload: ApiErrorPayload) {
+    super(payload.message || payload.error_code);
+    this.status = status;
+    this.errorCode = payload.error_code || "INTERNAL_ERROR";
+    this.detail = payload.detail;
+  }
+}
+
+let cachedRuntime: RuntimeConfig | null = null;
+let currentAccessToken = "";
+
+export function setAccessToken(token: string): void {
+  currentAccessToken = token;
+}
+
+export async function getRuntimeConfig(): Promise<RuntimeConfig> {
+  if (cachedRuntime) {
+    return cachedRuntime;
+  }
+  if (window.desktopBridge) {
+    cachedRuntime = await window.desktopBridge.getRuntimeConfig();
+    return cachedRuntime;
+  }
+  cachedRuntime = {
+    localApiToken: import.meta.env.VITE_LOCAL_API_TOKEN || "dev-local-token",
+    localAgentUrl: (import.meta.env.VITE_LOCAL_AGENT_URL || "http://127.0.0.1:18765").replace(/\/+$/, ""),
+    cloudHelperUrl: (import.meta.env.VITE_CLOUD_HELPER_URL || "http://127.0.0.1:8080").replace(/\/+$/, ""),
+  };
+  return cachedRuntime;
+}
+
+export function resetRuntimeConfigForTests(): void {
+  cachedRuntime = null;
+  currentAccessToken = "";
+}
+
+export async function saveSessionCache(session: DesktopSession): Promise<void> {
+  const stamped: DesktopSession = { ...session, cachedAt: Date.now() };
+  if (window.desktopBridge) {
+    await window.desktopBridge.saveSession(stamped);
+  }
+  try {
+    localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(stamped));
+  } catch {
+    // ignore storage quota error
+  }
+}
+
+export async function loadSessionCache(): Promise<DesktopSession | null> {
+  if (window.desktopBridge) {
+    const bridged = await window.desktopBridge.loadCachedSession();
+    if (bridged) {
+      return bridged;
+    }
+  }
+  try {
+    const raw = localStorage.getItem(SESSION_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as DesktopSession;
+    if (!parsed.accessToken || !parsed.cachedAt) return null;
+    if (Date.now() - parsed.cachedAt > OFFLINE_CACHE_MAX_AGE_MS) {
+      localStorage.removeItem(SESSION_STORAGE_KEY);
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+export async function clearSessionCache(): Promise<void> {
+  currentAccessToken = "";
+  if (window.desktopBridge) {
+    await window.desktopBridge.clearSession();
+  }
+  try {
+    localStorage.removeItem(SESSION_STORAGE_KEY);
+  } catch {
+    // ignore
+  }
+}
+
+async function parseJsonOrThrow<T>(resp: Response): Promise<T> {
+  const text = await resp.text();
+  let parsed: unknown = null;
+  if (text) {
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      parsed = { error_code: "INTERNAL_ERROR", message: text };
+    }
+  }
+  if (!resp.ok) {
+    const payload = (parsed as ApiErrorPayload) || {
+      error_code: "INTERNAL_ERROR",
+      message: `请求失败 (${resp.status})`,
+    };
+    throw new ApiClientError(resp.status, payload);
+  }
+  return parsed as T;
+}
+
+async function cloudRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const cfg = await getRuntimeConfig();
+  const headers = new Headers(init.headers);
+  if (!(init.body instanceof FormData) && !headers.has("Content-Type")) {
+    headers.set("Content-Type", "application/json");
+  }
+  if (currentAccessToken && !headers.has("Authorization")) {
+    headers.set("Authorization", `Bearer ${currentAccessToken}`);
+  }
+  const resp = await fetch(`${cfg.cloudHelperUrl}${path}`, { ...init, headers });
+  return parseJsonOrThrow<T>(resp);
+}
+
+async function localRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const cfg = await getRuntimeConfig();
+  const headers = new Headers(init.headers);
+  headers.set("X-Local-Token", cfg.localApiToken);
+  if (!(init.body instanceof FormData) && !headers.has("Content-Type")) {
+    headers.set("Content-Type", "application/json");
+  }
+  const resp = await fetch(`${cfg.localAgentUrl}${path}`, { ...init, headers });
+  return parseJsonOrThrow<T>(resp);
+}
+
+export async function fetchLocalBinary(path: string): Promise<ArrayBuffer> {
+  const cfg = await getRuntimeConfig();
+  const resp = await fetch(`${cfg.localAgentUrl}${path}`, {
+    headers: { "X-Local-Token": cfg.localApiToken },
+  });
+  if (!resp.ok) {
+    throw new ApiClientError(resp.status, { error_code: "FILE_FETCH_FAILED", message: "读取本地受控文件失败" });
+  }
+  return resp.arrayBuffer();
+}
+
+export async function fetchLocalBlobUrl(path: string, mimeType: string): Promise<string> {
+  const buf = await fetchLocalBinary(path);
+  return URL.createObjectURL(new Blob([buf], { type: mimeType }));
+}
+
+export const api = {
+  // --- Cloud Helper ---
+  async checkCloudOnline(): Promise<boolean> {
+    try {
+      const cfg = await getRuntimeConfig();
+      const resp = await fetch(`${cfg.cloudHelperUrl}/health`, { method: "GET" });
+      if (!resp.ok) return false;
+      const body = (await resp.json()) as { status?: string };
+      return body.status === "ok";
+    } catch {
+      return false;
+    }
+  },
+  getRegisterConfig: () => cloudRequest<RegisterConfig>("/api/auth/register-config"),
+  register: (payload: {
+    email: string;
+    password: string;
+    invite_code?: string;
+    bootstrap_token?: string;
+  }) =>
+    cloudRequest<{ user_id: string; email: string; role: "admin" | "student" }>("/api/auth/register", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  login: (email: string, password: string) =>
+    cloudRequest<{
+      access_token: string;
+      token_type: string;
+      expires_at: string;
+      user: { user_id: string; email: string; role: "admin" | "student" };
+    }>("/api/auth/login", {
+      method: "POST",
+      body: JSON.stringify({ email, password }),
+    }),
+  getAdminInviteSetting: () => cloudRequest<{ require_invite_code: boolean }>("/api/admin/settings/invite"),
+  updateAdminInviteSetting: (require_invite_code: boolean) =>
+    cloudRequest<{ require_invite_code: boolean }>("/api/admin/settings/invite", {
+      method: "PUT",
+      body: JSON.stringify({ require_invite_code }),
+    }),
+  batchCreateInvites: (count: number, prefix?: string) =>
+    cloudRequest<{ codes: string[] }>("/api/admin/invites/batch", {
+      method: "POST",
+      body: JSON.stringify({ count, prefix }),
+    }),
+  revokeInvite: (code: string) =>
+    cloudRequest<{ deleted: boolean; code: string }>(`/api/admin/invites/${encodeURIComponent(code)}`, {
+      method: "DELETE",
+    }),
+  resetUserPassword: (email: string, new_password: string) =>
+    cloudRequest<{ email: string; reset: boolean }>(
+      `/api/admin/users/${encodeURIComponent(email)}/reset-password`,
+      {
+        method: "POST",
+        body: JSON.stringify({ new_password }),
+      }
+    ),
+  getSystemStatus: () => cloudRequest<SystemStatus>("/api/admin/system-status"),
+
+  // --- Local Agent ---
+  getLLMSettings: () => localRequest<LLMSettings>("/local/settings/llm"),
+  saveLLMSettings: (payload: {
+    provider: string;
+    api_key?: string;
+    base_url?: string;
+    fast_model?: string;
+    reasoning_model?: string;
+    supports_web_search?: boolean;
+    test_connection?: boolean;
+  }) =>
+    localRequest<LLMSettings & { saved: boolean; connected: boolean }>("/local/settings/llm", {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
+  listSubjects: () => localRequest<{ subjects: SubjectItem[] }>("/local/subjects"),
+  createSubject: (payload: {
+    name: string;
+    book_title?: string;
+    isbn?: string;
+    chapters?: { title: string; order_no?: number }[];
+  }) =>
+    localRequest<SubjectItem>("/local/subjects", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  createSubjectFromISBN: (isbn: string, subject_name?: string) =>
+    localRequest<SubjectItem & { needs_toc_fallback: boolean; chapters: ChapterItem[] }>(
+      "/local/subjects/from-isbn",
+      {
+        method: "POST",
+        body: JSON.stringify({ isbn, subject_name }),
+      }
+    ),
+  uploadChaptersFromPhoto: (subjectId: string, files: File[]) => {
+    const form = new FormData();
+    files.forEach((f) => form.append("images", f));
+    return localRequest<{ subject_id: string; chapters: ChapterItem[] }>(
+      `/local/subjects/${subjectId}/chapters/from-photo`,
+      { method: "POST", body: form }
+    );
+  },
+  induceChapters: (subjectId: string) =>
+    localRequest<{ subject_id: string; chapters: ChapterItem[] }>(
+      `/local/subjects/${subjectId}/chapters/induce`,
+      { method: "POST", body: JSON.stringify({}) }
+    ),
+  listMaterials: (subjectId: string) =>
+    localRequest<{ materials: MaterialItem[] }>(`/local/subjects/${subjectId}/materials`),
+  uploadMaterial: (subjectId: string, file: File, chapterId?: string, category?: MaterialCategory) => {
+    const form = new FormData();
+    form.append("file", file);
+    if (chapterId) form.append("chapter_id", chapterId);
+    if (category) form.append("category", category);
+    return localRequest<LocalTaskStatus>(`/local/subjects/${subjectId}/materials`, {
+      method: "POST",
+      body: form,
+    });
+  },
+  importMaterialFromUrl: (subjectId: string, url: string, chapter_id?: string) =>
+    localRequest<LocalTaskStatus>(`/local/subjects/${subjectId}/materials/from-url`, {
+      method: "POST",
+      body: JSON.stringify({ url, chapter_id }),
+    }),
+  getTaskStatus: (taskId: string) => localRequest<LocalTaskStatus>(`/local/tasks/${taskId}`),
+  updateMaterial: (materialId: string, payload: { category?: MaterialCategory; chapter_id?: string | null }) =>
+    localRequest<MaterialItem>(`/local/materials/${materialId}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
+  chat: (
+    subjectId: string,
+    payload: {
+      mode: "concept" | "solve_problem";
+      query: string;
+      image_base64?: string | null;
+      chapter_id?: string | null;
+    }
+  ) =>
+    localRequest<ChatResponse>(`/local/subjects/${subjectId}/chat`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  promptPack: (subjectId: string, payload: { mode: "concept" | "solve_problem"; query: string }) =>
+    localRequest<PromptPackResponse>(`/local/subjects/${subjectId}/prompt-pack`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  listQuestions: (
+    subjectId: string,
+    params: { chapter_id?: string; wrong_only?: boolean; reveal_cached?: boolean } = {}
+  ) => {
+    const qs = new URLSearchParams();
+    if (params.chapter_id) qs.set("chapter_id", params.chapter_id);
+    if (params.wrong_only) qs.set("wrong_only", "true");
+    if (params.reveal_cached) qs.set("reveal_cached", "true");
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return localRequest<{ questions: QuizQuestion[] }>(`/local/subjects/${subjectId}/questions${suffix}`);
+  },
+  submitQuestion: (
+    questionId: string,
+    payload: { user_answer: string; answer_image_base64?: string | null; offline_local_grade?: boolean }
+  ) =>
+    localRequest<QuizSubmitResponse>(`/local/questions/${questionId}/submit`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+};
