@@ -6,6 +6,7 @@ from typing import Any, Callable
 import httpx
 import uvicorn
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.files import files_router
 from app.api.routes import router as local_router
@@ -97,6 +98,13 @@ def create_app(
     app.state.pipeline = pipeline
 
     register_exception_handlers(app)
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=list(cfg.allowed_origins),
+        allow_credentials=False,
+        allow_methods=["*"],
+        allow_headers=["X-Local-Token", "Content-Type", "Authorization"],
+    )
     app.include_router(local_router)
     app.include_router(files_router)
     return app

@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, safeStorage } from "electron";
+import { app, BrowserWindow, ipcMain, Menu, safeStorage, session } from "electron";
 import { ChildProcess, spawn } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -128,7 +128,7 @@ function startLocalAgentSidecar(): void {
 
   const localAgentDir = app.isPackaged
     ? path.join(process.resourcesPath, "local_agent")
-    : path.resolve(__dirname, "..", "local_agent");
+    : path.join(app.getAppPath(), "local_agent");
 
   const venvPython = path.join(localAgentDir, ".venv", "Scripts", "python.exe");
   const pythonBin = fs.existsSync(venvPython) ? venvPython : "python";
@@ -161,7 +161,22 @@ function stopLocalAgentSidecar(): void {
   sidecarProcess = null;
 }
 
+function configureFileOriginCorsBridge(): void {
+  const allowedTargets = [`${CLOUD_HELPER_URL}/*`, `${LOCAL_AGENT_URL}/*`];
+  session.defaultSession.webRequest.onHeadersReceived({ urls: allowedTargets }, (details, callback) => {
+    const headers: Record<string, string[]> = { ...(details.responseHeaders || {}) };
+    headers["Access-Control-Allow-Origin"] = ["*"];
+    headers["Access-Control-Allow-Headers"] = ["Authorization, Content-Type, X-Local-Token"];
+    headers["Access-Control-Allow-Methods"] = ["GET, POST, PUT, PATCH, DELETE, OPTIONS"];
+    callback({ responseHeaders: headers });
+  });
+}
+
 function createMainWindow(): void {
+  if (app.isPackaged) {
+    Menu.setApplicationMenu(null);
+  }
+
   mainWindow = new BrowserWindow({
     width: 1440,
     height: 900,
@@ -169,19 +184,34 @@ function createMainWindow(): void {
     minHeight: 720,
     title: "期末复习 AI 助教",
     backgroundColor: "#f8fafc",
+    autoHideMenuBar: true,
     webPreferences: {
-      preload: path.join(__dirname, "preload.js"),
+      preload: path.join(app.getAppPath(), "electron", "dist", "preload.js"),
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
     },
   });
 
+  if (app.isPackaged) {
+    mainWindow.setMenuBarVisibility(false);
+  }
+
+  // Keep Ctrl+Shift+I (and F12) DevTools shortcut working even when the top menu bar is hidden.
+  mainWindow.webContents.on("before-input-event", (event, input) => {
+    const isCtrlShiftI = input.control && input.shift && String(input.key || "").toLowerCase() === "i";
+    const isF12 = input.key === "F12";
+    if (input.type === "keyDown" && (isCtrlShiftI || isF12)) {
+      event.preventDefault();
+      mainWindow?.webContents.toggleDevTools();
+    }
+  });
+
   const devUrl = process.env.VITE_DEV_SERVER_URL;
   if (devUrl) {
     void mainWindow.loadURL(devUrl);
   } else {
-    const rendererIndex = path.resolve(__dirname, "..", "renderer", "dist", "index.html");
+    const rendererIndex = path.join(app.getAppPath(), "renderer", "dist", "index.html");
     void mainWindow.loadFile(rendererIndex);
   }
 
@@ -209,6 +239,7 @@ ipcMain.handle("session:clear", () => {
 });
 
 void app.whenReady().then(() => {
+  configureFileOriginCorsBridge();
   startLocalAgentSidecar();
   createMainWindow();
 

@@ -63,18 +63,41 @@ declare module "node:path" {
 declare module "electron" {
   export interface App {
     isPackaged: boolean;
+    getAppPath(): string;
     getPath(name: string): string;
     whenReady(): Promise<void>;
     on(event: string, listener: (...args: any[]) => void): void;
     quit(): void;
   }
+  export interface WebContents {
+    toggleDevTools(): void;
+    on(event: string, listener: (...args: any[]) => void): void;
+  }
   export class BrowserWindow {
     constructor(options?: Record<string, any>);
+    webContents: WebContents;
     loadURL(url: string): Promise<void>;
     loadFile(filePath: string): Promise<void>;
+    setMenuBarVisibility(visible: boolean): void;
     on(event: string, listener: (...args: any[]) => void): void;
     static getAllWindows(): BrowserWindow[];
   }
+  export const Menu: {
+    setApplicationMenu(menu: any): void;
+  };
+  export const session: {
+    defaultSession: {
+      webRequest: {
+        onHeadersReceived(
+          filter: { urls: string[] },
+          listener: (
+            details: { responseHeaders?: Record<string, string[]> },
+            callback: (resp: { responseHeaders?: Record<string, string[]> }) => void
+          ) => void
+        ): void;
+      };
+    };
+  };
   export const app: App;
   export const ipcMain: {
     handle(channel: string, listener: (event: any, ...args: any[]) => any): void;
