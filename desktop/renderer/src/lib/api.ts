@@ -50,7 +50,7 @@ export async function getRuntimeConfig(): Promise<RuntimeConfig> {
   cachedRuntime = {
     localApiToken: import.meta.env.VITE_LOCAL_API_TOKEN || "dev-local-token",
     localAgentUrl: (import.meta.env.VITE_LOCAL_AGENT_URL || "http://127.0.0.1:18765").replace(/\/+$/, ""),
-    cloudHelperUrl: (import.meta.env.VITE_CLOUD_HELPER_URL || "http://127.0.0.1:8080").replace(/\/+$/, ""),
+    cloudHelperUrl: (import.meta.env.VITE_CLOUD_HELPER_URL || "http://127.0.0.1:18090").replace(/\/+$/, ""),
   };
   return cachedRuntime;
 }

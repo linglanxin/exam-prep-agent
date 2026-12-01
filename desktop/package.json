@@ -1,0 +1,65 @@
+{
+  "name": "exam-prep-agent-desktop",
+  "version": "1.0.0",
+  "private": true,
+  "description": "期末复习 AI 助教 — Windows 桌面端（Electron + React + 本地 FastAPI Sidecar）",
+  "main": "electron/dist/main.js",
+  "scripts": {
+    "build:electron": "tsc -p electron/tsconfig.json",
+    "build:renderer": "npm --prefix renderer run build",
+    "build": "npm run build:electron && npm run build:renderer",
+    "dist:win": "npm run build && electron-builder --win nsis --x64"
+  },
+  "devDependencies": {
+    "electron": "^35.0.0",
+    "electron-builder": "^25.1.8",
+    "typescript": "^5.7.3"
+  },
+  "build": {
+    "appId": "com.examprep.agent.desktop",
+    "productName": "ExamPrepAgent",
+    "asar": true,
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "electron/dist/**/*",
+      "renderer/dist/**/*",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "local_agent",
+        "to": "local_agent",
+        "filter": [
+          "**/*",
+          "!**/__pycache__/**",
+          "!**/.pytest_cache/**",
+          "!**/tests/**",
+          "!**/data/**",
+          "!**/*.db",
+          "!**/*.sqlite*",
+          "!**/*.fernet.key"
+        ]
+      }
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "artifactName": "${productName}-Setup-${version}-x64.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "perMachine": false,
+      "createDesktopShortcut": true,
+      "shortcutName": "期末复习 AI 助教"
+    }
+  }
+}

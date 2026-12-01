@@ -17,6 +17,9 @@ __pycache__/
 # Worktrees & build artifacts
 .worktrees/
 dist/
+*.tsbuildinfo
+desktop/electron/dist/
+desktop/release/
 
 # Local user study data
 subjects/

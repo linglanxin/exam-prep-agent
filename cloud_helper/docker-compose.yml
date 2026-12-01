@@ -8,11 +8,21 @@ services:
     env_file:
       - ../.env
     ports:
-      - "${CLOUD_HELPER_PORT:-8080}:8080"
+      - "${CLOUD_HELPER_PORT:-18090}:8080"
     volumes:
       - cloud_helper_data:/data
     environment:
+      CLOUD_HELPER_PORT: "8080"
       CLOUD_HELPER_DB_PATH: /data/cloud_helper.db
+    networks:
+      - exam_prep_net
 
 volumes:
   cloud_helper_data:
+
+networks:
+  exam_prep_net:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.25.0.0/16
