@@ -6,7 +6,7 @@ import path from "node:path";
 
 const LOCAL_AGENT_PORT = process.env.LOCAL_AGENT_PORT || "18765";
 const LOCAL_AGENT_URL = `http://127.0.0.1:${LOCAL_AGENT_PORT}`;
-const CLOUD_HELPER_URL = (process.env.CLOUD_HELPER_URL || "http://127.0.0.1:8080").replace(/\/+$/, "");
+const CLOUD_HELPER_URL = (process.env.CLOUD_HELPER_URL || "http://127.0.0.1:18090").replace(/\/+$/, "");
 const OFFLINE_CACHE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
 
 // Generate random 32-byte token per Electron launch for X-Local-Token protection.

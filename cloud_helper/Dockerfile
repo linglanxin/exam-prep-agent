@@ -1,6 +1,7 @@
 # Stage 1: Build static Go binary
 FROM golang:1.23-bookworm AS builder
 
+ENV GOPROXY=https://goproxy.cn,direct
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
