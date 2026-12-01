@@ -20,6 +20,8 @@ dist/
 *.tsbuildinfo
 desktop/electron/dist/
 desktop/release/
+desktop/local_agent/build/
+desktop/local_agent/*.spec
 
 # Local user study data
 subjects/

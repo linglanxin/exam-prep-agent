@@ -5,10 +5,11 @@
   "description": "期末复习 AI 助教 — Windows 桌面端（Electron + React + 本地 FastAPI Sidecar）",
   "main": "electron/dist/main.js",
   "scripts": {
+    "build:sidecar": "python local_agent/build_sidecar.py",
     "build:electron": "tsc -p electron/tsconfig.json",
     "build:renderer": "npm --prefix renderer run build",
     "build": "npm run build:electron && npm run build:renderer",
-    "dist:win": "npm run build && electron-builder --win nsis --x64"
+    "dist:win": "npm run build:sidecar && npm run build && electron-builder --win nsis --x64"
   },
   "devDependencies": {
     "electron": "^35.0.0",
@@ -29,18 +30,8 @@
     ],
     "extraResources": [
       {
-        "from": "local_agent",
-        "to": "local_agent",
-        "filter": [
-          "**/*",
-          "!**/__pycache__/**",
-          "!**/.pytest_cache/**",
-          "!**/tests/**",
-          "!**/data/**",
-          "!**/*.db",
-          "!**/*.sqlite*",
-          "!**/*.fernet.key"
-        ]
+        "from": "local_agent/dist/local_agent",
+        "to": "local_agent"
       }
     ],
     "win": {
