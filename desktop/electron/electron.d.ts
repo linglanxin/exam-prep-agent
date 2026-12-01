@@ -45,10 +45,33 @@ declare module "node:fs" {
     readFileSync(p: string, enc: string): string;
     readFileSync(p: string): Buffer;
     writeFileSync(p: string, data: string | Buffer, opts?: Record<string, any>): void;
+    appendFileSync(p: string, data: string, enc?: string): void;
+    openSync(p: string, flags: string): number;
+    closeSync(fd: number): void;
     mkdirSync(p: string, opts?: { recursive?: boolean }): void;
     rmSync(p: string, opts?: { force?: boolean; recursive?: boolean }): void;
   };
   export default fs;
+}
+
+declare module "node:http" {
+  export interface IncomingMessage {
+    statusCode?: number;
+    resume(): void;
+  }
+  export interface ClientRequest {
+    on(event: string, listener: (...args: any[]) => void): this;
+    setTimeout(msecs: number, callback?: () => void): this;
+    destroy(): void;
+  }
+  const http: {
+    get(
+      url: string,
+      options: { headers?: Record<string, string>; timeout?: number },
+      callback: (res: IncomingMessage) => void
+    ): ClientRequest;
+  };
+  export default http;
 }
 
 declare module "node:path" {

@@ -2,6 +2,7 @@ import { app, BrowserWindow, ipcMain, Menu, safeStorage, session } from "electro
 import { ChildProcess, spawn } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
+import http from "node:http";
 import path from "node:path";
 
 const LOCAL_AGENT_PORT = process.env.LOCAL_AGENT_PORT || "18765";
@@ -24,7 +25,22 @@ interface CachedSession {
 }
 
 let sidecarProcess: ChildProcess | null = null;
+let sidecarLogFd: number | null = null;
 let mainWindow: BrowserWindow | null = null;
+
+function getSidecarLogPath(): string {
+  return path.join(app.getPath("userData"), "local_agent.log");
+}
+
+function appendSidecarLog(line: string): void {
+  try {
+    const logPath = getSidecarLogPath();
+    fs.mkdirSync(path.dirname(logPath), { recursive: true });
+    fs.appendFileSync(logPath, `[${new Date().toISOString()}] ${line}\n`, "utf8");
+  } catch {
+    // ignore log write failure
+  }
+}
 
 function getSessionCachePath(): string {
   return path.join(app.getPath("userData"), "session-cache.enc");
@@ -118,6 +134,10 @@ function startLocalAgentSidecar(): void {
   const dataDir = path.join(app.getPath("userData"), "local_agent_data");
   fs.mkdirSync(dataDir, { recursive: true });
 
+  const logPath = getSidecarLogPath();
+  fs.mkdirSync(path.dirname(logPath), { recursive: true });
+  appendSidecarLog(`Starting local_agent sidecar (packaged=${app.isPackaged}, port=${LOCAL_AGENT_PORT})`);
+
   const env = {
     ...process.env,
     LOCAL_API_TOKEN,
@@ -130,23 +150,83 @@ function startLocalAgentSidecar(): void {
     ? path.join(process.resourcesPath, "local_agent")
     : path.join(app.getAppPath(), "local_agent");
 
-  const venvPython = path.join(localAgentDir, ".venv", "Scripts", "python.exe");
-  const pythonBin = fs.existsSync(venvPython) ? venvPython : "python";
+  let command: string;
+  let args: string[];
 
-  sidecarProcess = spawn(
-    pythonBin,
-    ["-m", "uvicorn", "app.main:create_app", "--factory", "--host", "127.0.0.1", "--port", LOCAL_AGENT_PORT],
-    {
-      cwd: localAgentDir,
-      env,
-      stdio: "pipe",
-      windowsHide: true,
-    }
-  );
+  if (app.isPackaged) {
+    command = path.join(localAgentDir, "local_agent.exe");
+    args = [];
+  } else {
+    const venvPython = path.join(localAgentDir, ".venv", "Scripts", "python.exe");
+    command = fs.existsSync(venvPython) ? venvPython : "python";
+    args = ["run_sidecar.py"];
+  }
 
-  sidecarProcess.on("exit", () => {
-    sidecarProcess = null;
+  appendSidecarLog(`Spawning command=${command} args=${JSON.stringify(args)} cwd=${localAgentDir}`);
+  if (app.isPackaged && !fs.existsSync(command)) {
+    appendSidecarLog(`ERROR: sidecar executable missing at ${command}`);
+    return;
+  }
+
+  sidecarLogFd = fs.openSync(logPath, "a");
+  sidecarProcess = spawn(command, args, {
+    cwd: localAgentDir,
+    env,
+    stdio: ["ignore", sidecarLogFd, sidecarLogFd],
+    windowsHide: true,
   });
+
+  sidecarProcess.on("error", (err: Error) => {
+    appendSidecarLog(`Sidecar spawn error: ${err.message}`);
+  });
+
+  sidecarProcess.on("exit", (code: number | null, signal: string | null) => {
+    appendSidecarLog(`Sidecar exited with code=${code} signal=${signal}`);
+    sidecarProcess = null;
+    if (sidecarLogFd !== null) {
+      try {
+        fs.closeSync(sidecarLogFd);
+      } catch {
+        // ignore
+      }
+      sidecarLogFd = null;
+    }
+  });
+}
+
+function probeLocalHealthOnce(): Promise<boolean> {
+  return new Promise((resolve) => {
+    const req = http.get(
+      `${LOCAL_AGENT_URL}/local/health`,
+      { headers: { "X-Local-Token": LOCAL_API_TOKEN }, timeout: 1000 },
+      (res) => {
+        res.resume();
+        resolve(res.statusCode === 200);
+      }
+    );
+    req.on("error", () => resolve(false));
+    req.setTimeout(1000, () => {
+      req.destroy();
+      resolve(false);
+    });
+  });
+}
+
+async function waitForLocalAgentReady(timeoutMs = 15000): Promise<boolean> {
+  const startedAt = Date.now();
+  while (Date.now() - startedAt < timeoutMs) {
+    if (!sidecarProcess) {
+      appendSidecarLog("Sidecar process is not running while waiting for /local/health");
+      return false;
+    }
+    if (await probeLocalHealthOnce()) {
+      appendSidecarLog(`local_agent ready in ${Date.now() - startedAt}ms`);
+      return true;
+    }
+    await new Promise((r) => setTimeout(r, 250));
+  }
+  appendSidecarLog(`WARNING: timed out waiting for local_agent after ${timeoutMs}ms`);
+  return false;
 }
 
 function stopLocalAgentSidecar(): void {
@@ -238,9 +318,10 @@ ipcMain.handle("session:clear", () => {
   return { ok: true };
 });
 
-void app.whenReady().then(() => {
+void app.whenReady().then(async () => {
   configureFileOriginCorsBridge();
   startLocalAgentSidecar();
+  await waitForLocalAgentReady(15000);
   createMainWindow();
 
   app.on("activate", () => {

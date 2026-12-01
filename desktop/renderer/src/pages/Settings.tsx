@@ -106,7 +106,13 @@ export function Settings({ offlineMode, onSettingsUpdated }: SettingsProps) {
         text: res.connected ? "连通性测试通过，密钥已 Fernet 加密保存在本机。" : "配置已保存（本机加密存储）。",
       });
     } catch (err: unknown) {
-      setNotice({ type: "err", text: err instanceof ApiClientError ? err.message : "保存失败" });
+      let detail = "保存失败：未知错误";
+      if (err instanceof ApiClientError) {
+        detail = `保存失败 [${err.errorCode} / HTTP ${err.status}]：${err.message}`;
+      } else if (err instanceof Error) {
+        detail = `保存失败：${err.message}（若提示连接失败，请确认本地后端服务已启动，并查看用户目录下的 local_agent.log）`;
+      }
+      setNotice({ type: "err", text: detail });
     } finally {
       setSaving(false);
     }
