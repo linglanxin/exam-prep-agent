@@ -1,0 +1,82 @@
+from contextlib import asynccontextmanager
+import os
+import socket
+from typing import Any, Callable
+
+import httpx
+import uvicorn
+from fastapi import FastAPI
+
+from app.api.files import files_router
+from app.api.routes import router as local_router
+from app.core.config import Settings
+from app.core.crypto import SecretBox
+from app.core.errors import register_exception_handlers
+from app.db.local_store import LocalStore
+from app.services.converter import PDFFallbackFn, PreviewConverter
+from app.services.embedding_client import EmbeddingClient, EmbeddingFn
+from app.services.ingestion_pipeline import IngestionPipeline
+from app.services.isbn_service import ISBNService
+from app.services.llm_router import LLMRouter, LLMRuntimeConfig
+from app.services.question_splitter import QuestionSplitter
+from app.services.url_importer import ResolverFn
+
+
+def create_app(
+    *,
+    settings: Settings | None = None,
+    embed_fn: EmbeddingFn | None = None,
+    pdf_fallback: PDFFallbackFn | None = None,
+    allow_com: bool | None = None,
+    url_resolver: ResolverFn = socket.getaddrinfo,
+    url_transport: httpx.BaseTransport | None = None,
+    isbn_transport: httpx.BaseTransport | None = None,
+    llm_tester: Callable[[LLMRuntimeConfig], bool] | None = None,
+    llm_completion_fn: Callable[[LLMRuntimeConfig, str, str, list[bytes] | None], str] | None = None,
+) -> FastAPI:
+    cfg = settings or Settings.from_env()
+    store = LocalStore(cfg.data_dir)
+    secret_box = SecretBox(cfg.data_dir, cfg.encryption_key)
+    llm_router = LLMRouter(store, secret_box, tester=llm_tester, completion_fn=llm_completion_fn)
+    embedding_client = EmbeddingClient(cfg, embed_fn=embed_fn)
+    converter = PreviewConverter(cfg, pdf_fallback=pdf_fallback, allow_com=allow_com)
+    isbn_service = ISBNService(transport=isbn_transport)
+    question_splitter = QuestionSplitter(store)
+    pipeline = IngestionPipeline(
+        store=store,
+        settings=cfg,
+        llm_router=llm_router,
+        embedding_client=embedding_client,
+        converter=converter,
+        question_splitter=question_splitter,
+        url_resolver=url_resolver,
+        url_transport=url_transport,
+    )
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI) -> Any:
+        try:
+            yield
+        finally:
+            store.close()
+
+    app = FastAPI(title="Exam Prep Local Agent", version="1.0.0", lifespan=lifespan)
+    app.state.settings = cfg
+    app.state.store = store
+    app.state.secret_box = secret_box
+    app.state.llm_router = llm_router
+    app.state.embedding_client = embedding_client
+    app.state.converter = converter
+    app.state.isbn_service = isbn_service
+    app.state.question_splitter = question_splitter
+    app.state.pipeline = pipeline
+
+    register_exception_handlers(app)
+    app.include_router(local_router)
+    app.include_router(files_router)
+    return app
+
+
+if __name__ == "__main__":
+    port = int(os.getenv("LOCAL_AGENT_PORT", "18765"))
+    uvicorn.run("app.main:create_app", factory=True, host="127.0.0.1", port=port, reload=False)

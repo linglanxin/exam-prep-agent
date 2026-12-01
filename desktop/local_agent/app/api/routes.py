@@ -1,0 +1,276 @@
+import json
+from pathlib import Path
+from typing import Any
+
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, Request, UploadFile
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel
+
+from app.core.errors import AppError
+from app.core.local_auth import verify_local_request
+from app.services.llm_router import VALID_CATEGORIES
+from app.services.url_importer import validate_public_url
+
+router = APIRouter(prefix="/local", dependencies=[Depends(verify_local_request)])
+
+UPLOAD_CHUNK_SIZE = 256 * 1024
+
+
+class LLMSettingsPayload(BaseModel):
+    provider: str = "deepseek"
+    api_key: str | None = None
+    base_url: str | None = None
+    fast_model: str | None = None
+    reasoning_model: str | None = None
+    supports_web_search: bool = True
+    test_connection: bool = False
+
+
+class ChapterInput(BaseModel):
+    title: str
+    order_no: int | None = None
+    parent_id: str | None = None
+
+
+class CreateSubjectPayload(BaseModel):
+    name: str
+    book_title: str | None = None
+    isbn: str | None = None
+    chapters: list[ChapterInput] = []
+
+
+class CreateSubjectISBNPayload(BaseModel):
+    isbn: str
+    subject_name: str | None = None
+
+
+class MaterialURLPayload(BaseModel):
+    url: str
+    chapter_id: str | None = None
+
+
+class UpdateMaterialPayload(BaseModel):
+    category: str | None = None
+    chapter_id: str | None = None
+
+
+class RebindFiguresPayload(BaseModel):
+    figure_rel_paths: list[str]
+
+
+class LocalSearchPayload(BaseModel):
+    query: str
+    top_k: int = 6
+
+
+@router.get("/health")
+def local_health(request: Request) -> dict[str, Any]:
+    pub = request.app.state.llm_router.get_public_settings()
+    return {
+        "status": "ok",
+        "has_api_key": pub["has_api_key"],
+        "provider": pub["provider"],
+    }
+
+
+@router.get("/settings/llm")
+def get_llm_settings(request: Request) -> dict[str, Any]:
+    return request.app.state.llm_router.get_public_settings()
+
+
+@router.put("/settings/llm")
+def put_llm_settings(payload: LLMSettingsPayload, request: Request) -> dict[str, Any]:
+    return request.app.state.llm_router.save_settings(payload.model_dump())
+
+
+@router.get("/subjects")
+def list_subjects(request: Request) -> dict[str, Any]:
+    return {"subjects": request.app.state.store.list_subjects()}
+
+
+@router.post("/subjects", status_code=201)
+def create_subject(payload: CreateSubjectPayload, request: Request) -> dict[str, Any]:
+    return request.app.state.store.create_subject(
+        name=payload.name.strip(),
+        book_title=payload.book_title,
+        isbn=payload.isbn,
+        chapters=[ch.model_dump() for ch in payload.chapters],
+    )
+
+
+@router.post("/subjects/from-isbn")
+def create_subject_from_isbn(payload: CreateSubjectISBNPayload, request: Request) -> dict[str, Any]:
+    meta = request.app.state.isbn_service.lookup_metadata(payload.isbn)
+    name = (payload.subject_name or meta["book_title"] or f"课程 {meta['isbn']}").strip()
+    subject = request.app.state.store.create_subject(
+        name=name,
+        book_title=meta["book_title"],
+        isbn=meta["isbn"],
+        chapters=meta["chapters"],
+    )
+    return {
+        "subject_id": subject["subject_id"],
+        "name": subject["name"],
+        "book_title": subject["book_title"],
+        "isbn": subject["isbn"],
+        "needs_toc_fallback": meta["needs_toc_fallback"],
+        "chapters": subject["chapters"],
+    }
+
+
+@router.post("/subjects/{subject_id}/chapters/from-photo")
+async def chapters_from_photo(
+    subject_id: str,
+    request: Request,
+    images: list[UploadFile] = File(...),
+) -> dict[str, Any]:
+    store = request.app.state.store
+    if not store.get_subject(subject_id):
+        raise AppError(404, "NOT_FOUND", "学科不存在")
+    raw_images = [await img.read() for img in images]
+    if not raw_images:
+        raise AppError(400, "INVALID_REQUEST", "请至少上传一张目录页图片")
+    parsed = request.app.state.llm_router.extract_toc_from_images(raw_images)
+    saved = store.replace_chapters(subject_id, parsed)
+    return {"subject_id": subject_id, "chapters": saved}
+
+
+@router.post("/subjects/{subject_id}/chapters/induce")
+def induce_chapters(subject_id: str, request: Request) -> dict[str, Any]:
+    store = request.app.state.store
+    subject = store.get_subject(subject_id)
+    if not subject:
+        raise AppError(404, "NOT_FOUND", "学科不存在")
+    materials = store.list_materials(subject_id)
+    chunks = store.list_chunks_for_subject(subject_id)
+    induced = request.app.state.llm_router.induce_chapters(subject["name"], materials, chunks)
+    saved = store.replace_chapters(subject_id, induced)
+    return {"subject_id": subject_id, "chapters": saved}
+
+
+@router.post("/subjects/{subject_id}/materials", status_code=202)
+async def upload_material(
+    subject_id: str,
+    request: Request,
+    background_tasks: BackgroundTasks,
+    file: UploadFile = File(...),
+    chapter_id: str | None = Form(default=None),
+    category: str | None = Form(default=None),
+) -> JSONResponse:
+    store = request.app.state.store
+    if not store.get_subject(subject_id):
+        raise AppError(404, "NOT_FOUND", "学科不存在")
+
+    max_bytes = request.app.state.settings.max_upload_mb * 1024 * 1024
+    task_info = store.create_task(subject_id, stage="queued")
+    task_id = task_info["task_id"]
+
+    cleanup_dir = store.data_dir / "_tmp" / task_id
+    cleanup_dir.mkdir(parents=True, exist_ok=True)
+    orig_name = Path(file.filename or "upload.bin").name
+    staged_path = cleanup_dir / orig_name
+
+    written = 0
+    try:
+        with staged_path.open("wb") as fp:
+            while True:
+                chunk = await file.read(UPLOAD_CHUNK_SIZE)
+                if not chunk:
+                    break
+                written += len(chunk)
+                if written > max_bytes:
+                    raise AppError(413, "FILE_TOO_LARGE", f"单文件不能超过 {request.app.state.settings.max_upload_mb}MB")
+                fp.write(chunk)
+    except Exception:
+        import shutil
+
+        shutil.rmtree(cleanup_dir, ignore_errors=True)
+        raise
+
+    background_tasks.add_task(
+        request.app.state.pipeline.run_file_task,
+        task_id=task_id,
+        subject_id=subject_id,
+        staged_path=staged_path,
+        original_filename=orig_name,
+        chapter_id=chapter_id,
+        category_override=category,
+        cleanup_dir=cleanup_dir,
+    )
+    return JSONResponse(status_code=202, content=task_info)
+
+
+@router.post("/subjects/{subject_id}/materials/from-url", status_code=202)
+def import_material_from_url(
+    subject_id: str,
+    payload: MaterialURLPayload,
+    request: Request,
+    background_tasks: BackgroundTasks,
+) -> JSONResponse:
+    store = request.app.state.store
+    if not store.get_subject(subject_id):
+        raise AppError(404, "NOT_FOUND", "学科不存在")
+
+    # Immediately enforce SSRF check on initial URL before queueing.
+    safe_url = validate_public_url(payload.url, resolver=request.app.state.pipeline.url_resolver)
+    task_info = store.create_task(subject_id, stage="queued")
+    task_id = task_info["task_id"]
+    cleanup_dir = store.data_dir / "_tmp" / task_id
+    cleanup_dir.mkdir(parents=True, exist_ok=True)
+
+    background_tasks.add_task(
+        request.app.state.pipeline.run_url_task,
+        task_id=task_id,
+        subject_id=subject_id,
+        url=safe_url,
+        chapter_id=payload.chapter_id,
+        cleanup_dir=cleanup_dir,
+    )
+    return JSONResponse(status_code=202, content=task_info)
+
+
+@router.get("/tasks/{task_id}")
+def get_task_status(task_id: str, request: Request) -> dict[str, Any]:
+    task = request.app.state.store.get_task(task_id)
+    if not task:
+        raise AppError(404, "NOT_FOUND", "任务不存在")
+    return task
+
+
+@router.get("/subjects/{subject_id}/materials")
+def list_materials(subject_id: str, request: Request) -> dict[str, Any]:
+    store = request.app.state.store
+    if not store.get_subject(subject_id):
+        raise AppError(404, "NOT_FOUND", "学科不存在")
+    return {"materials": store.list_materials(subject_id)}
+
+
+@router.patch("/materials/{material_id}")
+def patch_material(material_id: str, payload: UpdateMaterialPayload, request: Request) -> dict[str, Any]:
+    if payload.category is not None and payload.category not in VALID_CATEGORIES:
+        raise AppError(400, "INVALID_REQUEST", f"非法分类: {payload.category}")
+    return request.app.state.store.update_material(material_id, payload.category, payload.chapter_id)
+
+
+@router.put("/questions/{question_id}/figures")
+def rebind_question_figures(question_id: str, payload: RebindFiguresPayload, request: Request) -> dict[str, Any]:
+    updated = request.app.state.store.update_question_figures(question_id, payload.figure_rel_paths)
+    figs = json.loads(updated["figure_urls_json"])
+    return {
+        "question_id": question_id,
+        "figure_count": len(figs),
+        "figure_urls": [f"/local/files/figure/{question_id}/{idx}" for idx in range(len(figs))],
+    }
+
+
+@router.post("/subjects/{subject_id}/search")
+def search_subject_chunks(subject_id: str, payload: LocalSearchPayload, request: Request) -> dict[str, Any]:
+    store = request.app.state.store
+    if not store.get_subject(subject_id):
+        raise AppError(404, "NOT_FOUND", "学科不存在")
+    q_vec = None
+    emb_client = request.app.state.embedding_client
+    if emb_client._embed_fn is not None or request.app.state.settings.cloud_auth_token:
+        q_vec = emb_client.embed_texts([payload.query])[0]
+    hits = store.search_chunks_hybrid(subject_id, payload.query, q_vec, top_k=payload.top_k)
+    return {"hits": hits}
