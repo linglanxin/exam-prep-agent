@@ -19,6 +19,8 @@ from app.services.ingestion_pipeline import IngestionPipeline
 from app.services.isbn_service import ISBNService
 from app.services.llm_router import LLMRouter, LLMRuntimeConfig
 from app.services.question_splitter import QuestionSplitter
+from app.services.quiz_service import QuizService
+from app.services.tutor_agent import TutorAgent
 from app.services.url_importer import ResolverFn
 
 
@@ -33,15 +35,36 @@ def create_app(
     isbn_transport: httpx.BaseTransport | None = None,
     llm_tester: Callable[[LLMRuntimeConfig], bool] | None = None,
     llm_completion_fn: Callable[[LLMRuntimeConfig, str, str, list[bytes] | None], str] | None = None,
+    llm_reasoning_fn: Callable[[LLMRuntimeConfig, str, str, list[bytes] | None], str] | None = None,
+    web_search_fn: Callable[[LLMRuntimeConfig, str], list[dict[str, str]]] | None = None,
 ) -> FastAPI:
     cfg = settings or Settings.from_env()
     store = LocalStore(cfg.data_dir)
     secret_box = SecretBox(cfg.data_dir, cfg.encryption_key)
-    llm_router = LLMRouter(store, secret_box, tester=llm_tester, completion_fn=llm_completion_fn)
+    llm_router = LLMRouter(
+        store,
+        secret_box,
+        tester=llm_tester,
+        completion_fn=llm_completion_fn,
+        reasoning_fn=llm_reasoning_fn,
+        web_search_fn=web_search_fn,
+    )
     embedding_client = EmbeddingClient(cfg, embed_fn=embed_fn)
     converter = PreviewConverter(cfg, pdf_fallback=pdf_fallback, allow_com=allow_com)
     isbn_service = ISBNService(transport=isbn_transport)
     question_splitter = QuestionSplitter(store)
+    tutor_agent = TutorAgent(
+        store=store,
+        settings=cfg,
+        llm_router=llm_router,
+        embedding_client=embedding_client,
+    )
+    quiz_service = QuizService(
+        store=store,
+        settings=cfg,
+        llm_router=llm_router,
+        embedding_client=embedding_client,
+    )
     pipeline = IngestionPipeline(
         store=store,
         settings=cfg,
@@ -69,6 +92,8 @@ def create_app(
     app.state.converter = converter
     app.state.isbn_service = isbn_service
     app.state.question_splitter = question_splitter
+    app.state.tutor_agent = tutor_agent
+    app.state.quiz_service = quiz_service
     app.state.pipeline = pipeline
 
     register_exception_handlers(app)

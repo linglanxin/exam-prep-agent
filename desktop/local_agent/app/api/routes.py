@@ -22,7 +22,7 @@ class LLMSettingsPayload(BaseModel):
     base_url: str | None = None
     fast_model: str | None = None
     reasoning_model: str | None = None
-    supports_web_search: bool = True
+    supports_web_search: bool | None = None
     test_connection: bool = False
 
 
@@ -61,6 +61,25 @@ class RebindFiguresPayload(BaseModel):
 class LocalSearchPayload(BaseModel):
     query: str
     top_k: int = 6
+
+
+class TutorChatPayload(BaseModel):
+    mode: str = "concept"
+    query: str
+    image_base64: str | None = None
+    chapter_id: str | None = None
+
+
+class PromptPackPayload(BaseModel):
+    mode: str = "concept"
+    query: str
+    chapter_id: str | None = None
+
+
+class QuestionSubmitPayload(BaseModel):
+    user_answer: str
+    answer_image_base64: str | None = None
+    offline_local_grade: bool = False
 
 
 @router.get("/health")
@@ -274,3 +293,55 @@ def search_subject_chunks(subject_id: str, payload: LocalSearchPayload, request:
         q_vec = emb_client.embed_texts([payload.query])[0]
     hits = store.search_chunks_hybrid(subject_id, payload.query, q_vec, top_k=payload.top_k)
     return {"hits": hits}
+
+
+@router.post("/subjects/{subject_id}/chat")
+def tutor_chat(subject_id: str, payload: TutorChatPayload, request: Request) -> dict[str, Any]:
+    return request.app.state.tutor_agent.chat(
+        subject_id,
+        mode=payload.mode,
+        query=payload.query,
+        image_base64=payload.image_base64,
+        chapter_id=payload.chapter_id,
+    )
+
+
+@router.post("/subjects/{subject_id}/prompt-pack")
+def tutor_prompt_pack(subject_id: str, payload: PromptPackPayload, request: Request) -> dict[str, Any]:
+    return request.app.state.tutor_agent.build_prompt_pack(
+        subject_id,
+        mode=payload.mode,
+        query=payload.query,
+        chapter_id=payload.chapter_id,
+    )
+
+
+@router.get("/subjects/{subject_id}/questions")
+def list_subject_questions(
+    subject_id: str,
+    request: Request,
+    chapter_id: str | None = None,
+    wrong_only: bool = False,
+    reveal_cached: bool = False,
+) -> dict[str, Any]:
+    items = request.app.state.quiz_service.list_questions(
+        subject_id,
+        chapter_id=chapter_id,
+        wrong_only=wrong_only,
+        reveal_cached=reveal_cached,
+    )
+    return {"questions": items}
+
+
+@router.post("/questions/{question_id}/submit")
+def submit_question_answer(
+    question_id: str,
+    payload: QuestionSubmitPayload,
+    request: Request,
+) -> dict[str, Any]:
+    return request.app.state.quiz_service.submit_answer(
+        question_id,
+        user_answer=payload.user_answer,
+        answer_image_base64=payload.answer_image_base64,
+        offline_local_grade=payload.offline_local_grade,
+    )

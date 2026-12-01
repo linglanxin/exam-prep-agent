@@ -75,11 +75,21 @@ class LLMRouter:
         secret_box: SecretBox,
         tester: Callable[[LLMRuntimeConfig], bool] | None = None,
         completion_fn: Callable[[LLMRuntimeConfig, str, str, list[bytes] | None], str] | None = None,
+        reasoning_fn: Callable[[LLMRuntimeConfig, str, str, list[bytes] | None], str] | None = None,
+        web_search_fn: Callable[[LLMRuntimeConfig, str], list[dict[str, str]]] | None = None,
     ) -> None:
         self.store = store
         self.secret_box = secret_box
         self._tester = tester
         self._completion_fn = completion_fn
+        self._reasoning_fn = reasoning_fn
+        self._web_search_fn = web_search_fn
+
+    def has_api_key(self) -> bool:
+        return bool(self.load_runtime_config().api_key)
+
+    def supports_web_search(self) -> bool:
+        return bool(self.load_runtime_config().supports_web_search)
 
     def load_runtime_config(self) -> LLMRuntimeConfig:
         raw = self.store.get_config(self.CONFIG_KEY)
@@ -135,7 +145,8 @@ class LLMRouter:
 
         fast_model = (payload.get("fast_model") or defaults["fast_model"]).strip()
         reasoning_model = (payload.get("reasoning_model") or defaults["reasoning_model"]).strip()
-        supports_web = bool(payload.get("supports_web_search", defaults["supports_web_search"]))
+        raw_web = payload.get("supports_web_search")
+        supports_web = bool(defaults["supports_web_search"] if raw_web is None else raw_web)
 
         runtime = LLMRuntimeConfig(
             provider=provider,
@@ -220,31 +231,143 @@ class LLMRouter:
             return self._completion_fn(cfg, system_prompt, user_prompt, images)
 
         if cfg.provider in ("deepseek", "openai", "custom_openai"):
-            content: Any = user_prompt
-            if images:
-                content = [{"type": "text", "text": user_prompt}] + [
-                    {
-                        "type": "image_url",
-                        "image_url": {"url": f"data:image/png;base64,{base64.b64encode(img).decode('ascii')}"},
-                    }
-                    for img in images
-                ]
-            with httpx.Client(timeout=30.0) as client:
+            return self._call_openai_compat(cfg, cfg.fast_model, system_prompt, user_prompt, images, temperature=0.1)
+        return ""
+
+    def complete_reasoning(
+        self,
+        system_prompt: str,
+        user_prompt: str,
+        images: list[bytes] | None = None,
+    ) -> str:
+        """Invoke the configured primary reasoning model (default deepseek-v4-pro)."""
+        cfg = self.load_runtime_config()
+        if not cfg.api_key and self._reasoning_fn is None and self._completion_fn is None:
+            raise AppError(400, "NO_API_KEY_CONFIGURED", "未配置模型 API Key，请先在设置页配置或使用模式 B 打包提示词")
+
+        if self._reasoning_fn is not None:
+            return self._reasoning_fn(cfg, system_prompt, user_prompt, images)
+        if self._completion_fn is not None:
+            return self._completion_fn(cfg, system_prompt, user_prompt, images)
+
+        if cfg.provider in ("deepseek", "openai", "custom_openai"):
+            return self._call_openai_compat(
+                cfg,
+                cfg.reasoning_model,
+                system_prompt,
+                user_prompt,
+                images,
+                temperature=0.2,
+            )
+        if cfg.provider == "anthropic":
+            with httpx.Client(timeout=60.0) as client:
                 resp = client.post(
-                    f"{cfg.base_url.rstrip('/')}/chat/completions",
-                    headers={"Authorization": f"Bearer {cfg.api_key}"},
+                    f"{cfg.base_url.rstrip('/')}/v1/messages",
+                    headers={"x-api-key": cfg.api_key, "anthropic-version": "2023-06-01"},
                     json={
-                        "model": cfg.fast_model,
-                        "messages": [
-                            {"role": "system", "content": system_prompt},
-                            {"role": "user", "content": content},
-                        ],
-                        "temperature": 0.1,
+                        "model": cfg.reasoning_model,
+                        "max_tokens": 2048,
+                        "system": system_prompt,
+                        "messages": [{"role": "user", "content": user_prompt}],
                     },
                 )
                 resp.raise_for_status()
-                return resp.json()["choices"][0]["message"]["content"]
-        return ""
+                blocks = resp.json().get("content") or []
+                return "\n".join(b.get("text", "") for b in blocks if b.get("type") == "text")
+        if cfg.provider == "gemini":
+            with httpx.Client(timeout=60.0) as client:
+                resp = client.post(
+                    f"{cfg.base_url.rstrip('/')}/v1beta/models/{cfg.reasoning_model}:generateContent",
+                    params={"key": cfg.api_key},
+                    json={"contents": [{"parts": [{"text": f"{system_prompt}\n\n{user_prompt}"}]}]},
+                )
+                resp.raise_for_status()
+                cands = resp.json().get("candidates") or []
+                if cands:
+                    parts = (cands[0].get("content") or {}).get("parts") or []
+                    return "\n".join(p.get("text", "") for p in parts if "text" in p)
+        raise AppError(502, "UPSTREAM_ERROR", f"当前供应商 {cfg.provider} 推理调用失败")
+
+    def web_search(self, query: str) -> list[dict[str, str]]:
+        """Execute provider web search when supported; returns normalized [{title, url, snippet}]."""
+        cfg = self.load_runtime_config()
+        if not cfg.supports_web_search:
+            return []
+        if self._web_search_fn is not None:
+            return self._web_search_fn(cfg, query)
+        if not cfg.api_key:
+            return []
+
+        if cfg.provider == "deepseek":
+            try:
+                with httpx.Client(timeout=30.0) as client:
+                    resp = client.post(
+                        f"{cfg.base_url.rstrip('/')}/chat/completions",
+                        headers={"Authorization": f"Bearer {cfg.api_key}"},
+                        json={
+                            "model": cfg.fast_model,
+                            "messages": [
+                                {
+                                    "role": "system",
+                                    "content": '联网检索并返回 JSON 数组: [{"title":"...","url":"https://...","snippet":"..."}]',
+                                },
+                                {"role": "user", "content": query},
+                            ],
+                            "enable_search": True,
+                        },
+                    )
+                    resp.raise_for_status()
+                    text = resp.json()["choices"][0]["message"]["content"]
+                    match = re.search(r"\[.*\]", text, re.DOTALL)
+                    if match:
+                        parsed = json.loads(match.group(0))
+                        return [
+                            {
+                                "title": str(item.get("title", "")).strip(),
+                                "url": str(item.get("url", "")).strip(),
+                                "snippet": str(item.get("snippet", "")).strip(),
+                            }
+                            for item in parsed
+                            if item.get("url")
+                        ]
+            except Exception:
+                return []
+        return []
+
+    @staticmethod
+    def _call_openai_compat(
+        cfg: LLMRuntimeConfig,
+        model: str,
+        system_prompt: str,
+        user_prompt: str,
+        images: list[bytes] | None,
+        *,
+        temperature: float,
+    ) -> str:
+        content: Any = user_prompt
+        if images:
+            content = [{"type": "text", "text": user_prompt}] + [
+                {
+                    "type": "image_url",
+                    "image_url": {"url": f"data:image/png;base64,{base64.b64encode(img).decode('ascii')}"},
+                }
+                for img in images
+            ]
+        with httpx.Client(timeout=60.0) as client:
+            resp = client.post(
+                f"{cfg.base_url.rstrip('/')}/chat/completions",
+                headers={"Authorization": f"Bearer {cfg.api_key}"},
+                json={
+                    "model": model,
+                    "messages": [
+                        {"role": "system", "content": system_prompt},
+                        {"role": "user", "content": content},
+                    ],
+                    "temperature": temperature,
+                },
+            )
+            resp.raise_for_status()
+            return resp.json()["choices"][0]["message"]["content"]
 
     def classify_material(self, filename: str, sample_text: str, chapters: list[dict[str, Any]]) -> tuple[str, str | None]:
         """Classify material into 4 categories and match a chapter_id (Mode B heuristic if no API key)."""
