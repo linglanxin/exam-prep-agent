@@ -1,0 +1,520 @@
+# Shared API Contracts & Locked Schemas (`shared/schemas.md`)
+
+> **Version**: v1.0 (Locked in Phase 0)
+> **Scope**: `cloud_helper` (Go 1.23+ / Gin) & `local_agent` (Python 3.11+ / FastAPI on `127.0.0.1:18765`) & `desktop/renderer` (React 19 + TypeScript)
+
+---
+
+## 1. Architecture & Global Security Invariants
+
+1. **Data Separation**:
+   - All study materials, preview PDFs, cropped question figures, and personal vector indexes (`local_agent.db` with `sqlite-vec` 1024-dim cosine + FTS5) reside **100% on the student's local disk** under the user data directory.
+   - `cloud_helper` stores ONLY user accounts, invite settings/codes, and per-user daily quota counters (`cloud_helper.db`). Uploaded files for `/api/tools/convert-to-pdf` are processed in `/tmp/<uuid>/` and deleted immediately after streaming back the PDF.
+2. **Locked Model & Embedding Names**:
+   - Default DeepSeek provider models: `deepseek-flash` (lightweight/classification/JSON mode) and `deepseek-v4-pro` (main reasoning).
+   - Embedding model: `BAAI/bge-m3` (1024 dimensions, configurable to `Pro/BAAI/bge-m3` via `EMBEDDING_MODEL`).
+3. **Authentication & Transport Headers**:
+   - `cloud_helper` protected routes require `Authorization: Bearer <jwt_token>`.
+   - `local_agent` (`/local/*` including `/local/files/*`) requires:
+     - `X-Local-Token: <32-byte-random-hex>` matching `LOCAL_API_TOKEN`.
+     - `Origin` header matching the allowlist (Electron renderer origin / Vite localhost dev origin) when `Origin` is present.
+4. **Relative Path Storage Rule**:
+   - Local SQLite tables (`materials`, `exam_questions`) MUST store ONLY relative paths (`subjects/<subject_id>/previews/<file>.pdf`, `subjects/<subject_id>/figures/<file>.png`). Absolute disk paths MUST NEVER be returned to the renderer.
+
+---
+
+## 2. Uniform Error Format & Canonical Error Codes
+
+Every non-2xx response from both `cloud_helper` and `local_agent` MUST return JSON in this exact shape:
+
+```json
+{
+  "error_code": "INVITE_CODE_REQUIRED",
+  "message": "当前系统已开启邀请码注册，请输入有效邀请码",
+  "detail": {
+    "field": "invite_code"
+  }
+}
+```
+
+- `error_code` (`string`, required): Machine-readable UPPER_SNAKE_CASE identifier.
+- `message` (`string`, required): Human-readable message suitable for UI toast/alert display.
+- `detail` (`object | string | array | null`, optional): Extra structured diagnostics; omitted or `null` if unused.
+
+### Canonical Error Code Registry
+
+| HTTP Status | `error_code` | Service | Trigger Condition |
+| :--- | :--- | :--- | :--- |
+| `400` | `INVALID_REQUEST` | Both | Malformed JSON, missing required field, invalid query param |
+| `400` | `INVALID_EMAIL_DOMAIN` | `cloud_helper` | Email format invalid or domain not in whitelist |
+| `400` | `UNSAFE_ARCHIVE` | `local_agent` | Zip Slip (`..`), symlink entry, `> 200` files, or uncompressed `> 200MB` |
+| `400` | `SSRF_BLOCKED` | `local_agent` | Non-HTTP(S) scheme, private/loopback/link-local IP, or unsafe redirect |
+| `400` | `INVALID_ISBN` | `local_agent` | Malformed ISBN-10 / ISBN-13 |
+| `401` | `UNAUTHORIZED` | `cloud_helper` | Missing, expired, or invalid JWT Bearer token |
+| `401` | `INVALID_CREDENTIALS` | `cloud_helper` | Wrong email or password on login |
+| `401` | `INVALID_LOCAL_TOKEN` | `local_agent` | Missing or mismatched `X-Local-Token` header |
+| `403` | `ORIGIN_FORBIDDEN` | `local_agent` | Request `Origin` not in Electron/local dev allowlist |
+| `403` | `ADMIN_REQUIRED` | `cloud_helper` | Non-admin user calling `/api/admin/*` |
+| `403` | `ADMIN_NOT_BOOTSTRAPPED` | `cloud_helper` | `users` table is empty and valid `bootstrap_token` was not provided |
+| `403` | `INVALID_BOOTSTRAP_TOKEN` | `cloud_helper` | `bootstrap_token` does not match `ADMIN_BOOTSTRAP_TOKEN` or admin already exists |
+| `403` | `INVITE_CODE_REQUIRED` | `cloud_helper` | `require_invite_code = true` and `invite_code` missing |
+| `403` | `INVALID_INVITE_CODE` | `cloud_helper` | Invite code does not exist, already used, or revoked |
+| `404` | `NOT_FOUND` | Both | Target user, subject, material, task, question, or figure index not found |
+| `409` | `EMAIL_ALREADY_EXISTS` | `cloud_helper` | Email already registered |
+| `413` | `FILE_TOO_LARGE` | Both | Upload exceeds `MAX_UPLOAD_MB` (`50MB`) or URL body exceeds `10MB` |
+| `422` | `VALIDATION_ERROR` | Both | Schema validation failed |
+| `429` | `DAILY_EMBED_QUOTA_EXCEEDED` | `cloud_helper` | User exceeded `DAILY_EMBED_QUOTA` (`500` requests/day) |
+| `429` | `DAILY_PDF_QUOTA_EXCEEDED` | `cloud_helper` | User exceeded `DAILY_PDF_QUOTA` (`30` conversions/day) |
+| `429` | `UPSTREAM_RATE_LIMITED` | `cloud_helper` | SiliconFlow 429 persisted after 2s / 4s / 8s retries |
+| `502` | `UPSTREAM_ERROR` | Both | SiliconFlow, LLM provider, or `cloud_helper` proxy returned bad gateway |
+| `503` | `PROVIDER_NO_WEB_SEARCH` | `local_agent` | Concept miss (`< 0.45`) and configured provider lacks web search |
+| `504` | `PDF_CONVERSION_TIMEOUT` | `cloud_helper` | LibreOffice headless exceeded 45s timeout and was killed |
+| `500` | `INTERNAL_ERROR` | Both | Unhandled server error |
+
+---
+
+## 3. Core Locked Schemas (Cross-Layer Contracts)
+
+### 3.1 Structured Chat Citation Schema (`sources`, `web_sources`, `badge`)
+
+Used by `POST /local/subjects/{id}/chat`:
+
+- **Citation Rule**: The LLM prompt instructs the model to cite ONLY using `[S1]`, `[S2]`, ... inside `answer_md`. The backend validates that every `[Sn]` token appearing in `answer_md` corresponds to an element in `sources`. The renderer MUST build clickable page-jump badges strictly from `sources` and MUST NEVER parse filenames or page numbers from prose with regex.
+
+```json
+{
+  "answer_md": "快速排序的平均时间复杂度为 $O(n \\log n)$ [S1]，最坏情况下退化为 $O(n^2)$ [S2]。",
+  "badge": "local_slides",
+  "top_score": 0.82,
+  "warning_banner": null,
+  "sources": [
+    {
+      "ref_id": "S1",
+      "material_id": "mat_01J...",
+      "filename": "第05章_内部排序.pptx",
+      "preview_page_no": 14,
+      "chunk_id": "chk_01J...",
+      "snippet": "快速排序基于分治思想，平均时间复杂度 O(n log n)..."
+    },
+    {
+      "ref_id": "S2",
+      "material_id": "mat_01J...",
+      "filename": "第05章_内部排序.pptx",
+      "preview_page_no": 16,
+      "chunk_id": "chk_02J...",
+      "snippet": "当输入序列基本有序时，枢轴划分极不均衡，最坏时间复杂度 O(n^2)..."
+    }
+  ],
+  "web_sources": []
+}
+```
+
+- `badge` enum:
+  - `"local_slides"` — Answered from local course materials (`concept` with `top_score >= 0.45`, or `solve_problem` Step 1 hit).
+  - `"web_verified_supplement"` — `concept` mode with `top_score < 0.45` and web search verified. `warning_banner` MUST equal:
+    `"[⚠ 本校已导入资料未涵盖 · 以下基于联网核实补充，考试口径请以老师为准]"`
+  - `"web_search_unavailable"` — `concept` mode with `top_score < 0.45` and current LLM provider does NOT support web search.
+  - `"web_search"` — `solve_problem` Step 2 hit via silent web search.
+  - `"model_derived"` — `solve_problem` Step 3 derivation under local course theorems & symbols.
+- `web_sources` item shape:
+  ```json
+  {
+    "title": "快速排序时间复杂度推导 - 博客园",
+    "url": "https://www.cnblogs.com/example/p/123456.html",
+    "snippet": "平均时间复杂度推导..."
+  }
+  ```
+
+### 3.2 Async Upload & Import Task Status Schema (`local_tasks`)
+
+Returned immediately (`HTTP 202 Accepted`) by `POST /local/subjects/{id}/materials` and `POST /local/subjects/{id}/materials/from-url`, and polled via `GET /local/tasks/{task_id}`:
+
+**Enqueue Response (`202 Accepted`)**:
+```json
+{
+  "task_id": "task_01J9X...",
+  "status": "pending",
+  "progress_pct": 0,
+  "stage": "queued"
+}
+```
+
+**Poll Response (`200 OK` on `GET /local/tasks/{task_id}`)**:
+```json
+{
+  "task_id": "task_01J9X...",
+  "status": "running",
+  "progress_pct": 65,
+  "stage": "embedding_chunks",
+  "material_ids": ["mat_01J..."],
+  "error": null
+}
+```
+
+- `status` enum: `"pending"` | `"running"` | `"done"` | `"failed"`
+- `progress_pct`: `integer` (`0` to `100`)
+- `stage`: `string` (e.g., `"queued"`, `"validating_archive"`, `"fetching_url"`, `"converting_pdf"`, `"parsing_text"`, `"classifying"`, `"embedding_chunks"`, `"splitting_questions"`, `"completed"`, `"failed"`)
+- `material_ids`: `string[]` (populated when materials are created)
+- `error`: `null` or standard Error Object `{ "error_code": string, "message": string, "detail"?: any }` when `status == "failed"`.
+
+### 3.3 Controlled Local File Stream Endpoints
+
+Renderer MUST access local PDFs and cropped figures exclusively via authenticated stream endpoints (never via `file://` or absolute disk paths):
+
+- `GET /local/files/preview/{material_id}`
+  - Headers: `X-Local-Token: <token>`
+  - `200 OK`: `Content-Type: application/pdf`, `Accept-Ranges: bytes` (streams `subjects/<subject_id>/previews/<material_id>.pdf`).
+- `GET /local/files/figure/{question_id}/{idx}`
+  - Headers: `X-Local-Token: <token>`
+  - Path params: `question_id` (`string`), `idx` (`integer`, 0-based index into `exam_questions.figure_urls_json`).
+  - `200 OK`: `Content-Type: image/png` (or `image/jpeg`), streams `subjects/<subject_id>/figures/<filename>`.
+
+---
+
+## 4. `cloud_helper` API Contracts (Go Service)
+
+### 4.1 Health & Auth Configuration
+
+- `GET /health` (Public)
+  - `200 OK`:
+    ```json
+    { "status": "ok" }
+    ```
+    *(MUST NOT expose disk, DB, or version metadata.)*
+
+- `GET /api/auth/register-config` (Public)
+  - `200 OK`:
+    ```json
+    {
+      "require_invite_code": true,
+      "has_admin": false
+    }
+    ```
+
+- `POST /api/auth/register` (Public)
+  - Allowed email domains: `qq.com`, `163.com`, `126.com`, `yeah.net`, `gmail.com`, `outlook.com`, `hotmail.com`, `live.com`, `icloud.com`, `*.edu.cn`, `*.edu`.
+  - Request:
+    ```json
+    {
+      "email": "student@pku.edu.cn",
+      "password": "StrongPassword123!",
+      "invite_code": "INV-ABCD-1234",
+      "bootstrap_token": null
+    }
+    ```
+  - Rules:
+    - If `users` table is empty: MUST match `bootstrap_token == ADMIN_BOOTSTRAP_TOKEN`, creating first `role: "admin"` user and bypassing `invite_code`; otherwise returns `403 ADMIN_NOT_BOOTSTRAPPED` / `INVALID_BOOTSTRAP_TOKEN`.
+    - Once `has_admin == true`: `bootstrap_token` is permanently disabled (`403 INVALID_BOOTSTRAP_TOKEN` if supplied when trying to gain admin); standard registration checks `system_settings['require_invite_code']` (`true` by default) and atomically consumes `invite_codes`.
+  - `200 OK`:
+    ```json
+    {
+      "user_id": "usr_01J...",
+      "email": "student@pku.edu.cn",
+      "role": "student"
+    }
+    ```
+
+- `POST /api/auth/login` (Public)
+  - Request:
+    ```json
+    {
+      "email": "student@pku.edu.cn",
+      "password": "StrongPassword123!"
+    }
+    ```
+  - `200 OK`:
+    ```json
+    {
+      "access_token": "eyJhbGciOiJIUzI1NiIs...",
+      "token_type": "bearer",
+      "expires_at": "2026-12-08T21:30:00Z",
+      "user": {
+        "user_id": "usr_01J...",
+        "email": "student@pku.edu.cn",
+        "role": "student"
+      }
+    }
+    ```
+
+### 4.2 Admin Endpoints (`role == "admin"` Required)
+
+- `GET /api/admin/settings/invite`
+  - `200 OK`: `{ "require_invite_code": true }`
+- `PUT /api/admin/settings/invite`
+  - Request: `{ "require_invite_code": false }`
+  - `200 OK`: `{ "require_invite_code": false }`
+- `POST /api/admin/invites/batch`
+  - Request: `{ "count": 10, "prefix": "FALL26" }`
+  - `200 OK`: `{ "codes": ["FALL26-8F2A9C", "..."] }`
+- `DELETE /api/admin/invites/{code}`
+  - `200 OK`: `{ "deleted": true, "code": "FALL26-8F2A9C" }`
+- `POST /api/admin/users/{email}/reset-password`
+  - Request: `{ "new_password": "TempPassword123!" }`
+  - `200 OK`: `{ "email": "student@pku.edu.cn", "reset": true }`
+- `GET /api/admin/system-status`
+  - `200 OK`:
+    ```json
+    {
+      "require_invite_code": true,
+      "libreoffice_available": true,
+      "disk_free_bytes": 21474836480,
+      "total_users": 12,
+      "embedding_model": "BAAI/bge-m3"
+    }
+    ```
+
+### 4.3 Stateless Embedding Proxy & PDF Converter (JWT Required)
+
+- `POST /api/proxy/embeddings`
+  - Request (max 32 items per request, or chunked in batches of 32 internally):
+    ```json
+    {
+      "inputs": ["二叉树的前序遍历定义...", "红黑树性质..."]
+    }
+    ```
+  - `200 OK`:
+    ```json
+    {
+      "model": "BAAI/bge-m3",
+      "dimensions": 1024,
+      "embeddings": [[0.0123, -0.0456]],
+      "quota_remaining": 498
+    }
+    ```
+
+- `POST /api/tools/convert-to-pdf` (`multipart/form-data`, field `file`, `<= 50MB`, `.pptx`/`.docx`)
+  - `200 OK`: Binary `application/pdf` stream (`Content-Disposition: attachment; filename="converted.pdf"`).
+
+---
+
+## 5. `local_agent` API Contracts (Python Sidecar `127.0.0.1:18765`)
+
+All endpoints below require `X-Local-Token`.
+
+### 5.1 Health & LLM BYOK Settings
+
+- `GET /local/health`
+  - `200 OK`: `{ "status": "ok", "has_api_key": false, "provider": "deepseek" }`
+
+- `GET /local/settings/llm`
+  - `200 OK`:
+    ```json
+    {
+      "has_api_key": false,
+      "provider": "deepseek",
+      "base_url": "https://api.deepseek.com",
+      "fast_model": "deepseek-flash",
+      "reasoning_model": "deepseek-v4-pro",
+      "supports_web_search": true,
+      "api_key_masked": null
+    }
+    ```
+  - `provider` enum: `"deepseek"` | `"openai"` | `"anthropic"` | `"gemini"` | `"custom_openai"`
+
+- `PUT /local/settings/llm`
+  - Request:
+    ```json
+    {
+      "provider": "deepseek",
+      "api_key": "sk-...",
+      "base_url": null,
+      "fast_model": "deepseek-flash",
+      "reasoning_model": "deepseek-v4-pro",
+      "supports_web_search": true,
+      "test_connection": true
+    }
+    ```
+  - `200 OK`:
+    ```json
+    {
+      "saved": true,
+      "connected": true,
+      "has_api_key": true,
+      "provider": "deepseek",
+      "fast_model": "deepseek-flash",
+      "reasoning_model": "deepseek-v4-pro",
+      "supports_web_search": true,
+      "api_key_masked": "sk-****1234"
+    }
+    ```
+
+### 5.2 Subjects & Three-Tier Chapter Directory Fallback
+
+- `GET /local/subjects`
+  - `200 OK`:
+    ```json
+    {
+      "subjects": [
+        {
+          "subject_id": "sub_01J...",
+          "name": "数据结构",
+          "book_title": "数据结构（C语言版）",
+          "isbn": "9787302147510",
+          "chapter_count": 8,
+          "material_count": 12,
+          "question_count": 45,
+          "created_at": "2026-12-01T12:00:00Z"
+        }
+      ]
+    }
+    ```
+
+- `POST /local/subjects` (Manual creation)
+  - Request: `{ "name": "操作系统", "book_title": "计算机操作系统", "isbn": null, "chapters": [{ "title": "第一章 引论", "order_no": 1 }] }`
+  - `201 Created`: Subject object with `chapters`.
+
+- `POST /local/subjects/from-isbn` (Public metadata & TOC only; NO pirated book scraping)
+  - Request: `{ "isbn": "9787302147510", "subject_name": "数据结构" }`
+  - `200 OK`:
+    ```json
+    {
+      "subject_id": "sub_01J...",
+      "name": "数据结构",
+      "book_title": "数据结构（C语言版）",
+      "isbn": "9787302147510",
+      "needs_toc_fallback": false,
+      "chapters": [
+        { "chapter_id": "ch_01J...", "title": "第1章 绪论", "order_no": 1, "parent_id": null }
+      ]
+    }
+    ```
+  - When public TOC is unavailable: returns `needs_toc_fallback: true` and `chapters: []`.
+
+- `POST /local/subjects/{id}/chapters/from-photo` (`multipart/form-data`, field `images` one or more TOC page photos)
+  - `200 OK`: `{ "subject_id": "sub_01J...", "chapters": [{ "chapter_id": "ch_01J...", "title": "第1章 绪论", "order_no": 1, "parent_id": null }] }`
+
+- `POST /local/subjects/{id}/chapters/induce` (Infer chapter tree from already-uploaded materials)
+  - `200 OK`: `{ "subject_id": "sub_01J...", "chapters": [{ "chapter_id": "ch_01J...", "title": "第1章 绪论", "order_no": 1, "parent_id": null }] }`
+
+### 5.3 Materials Upload, Classification & Figure Rebinding
+
+- `POST /local/subjects/{id}/materials` (`multipart/form-data`: `file` `<= 50MB`, optional `chapter_id`, optional `category`)
+  - Supported files: `.pdf`, `.pptx`, `.docx`, `.png`, `.jpg`, `.jpeg`, `.zip` (safe streaming extract: `<= 200MB`, `<= 200` files, no Zip Slip, no symlinks, skips `__MACOSX` & `.DS_Store`).
+  - `202 Accepted`: Async Task Status schema (§3.2).
+
+- `POST /local/subjects/{id}/materials/from-url`
+  - Request: `{ "url": "https://example.edu.cn/slides/ch1.pdf", "chapter_id": null }`
+  - `202 Accepted`: Async Task Status schema (§3.2).
+
+- `GET /local/tasks/{task_id}`
+  - `200 OK`: Async Task Status schema (§3.2).
+
+- `GET /local/subjects/{id}/materials`
+  - `200 OK`:
+    ```json
+    {
+      "materials": [
+        {
+          "material_id": "mat_01J...",
+          "subject_id": "sub_01J...",
+          "chapter_id": "ch_01J...",
+          "filename": "第05章_内部排序.pptx",
+          "category": "slides",
+          "preview_rel_path": "subjects/sub_01J.../previews/mat_01J....pdf",
+          "page_count": 42,
+          "status": "ready",
+          "created_at": "2026-12-01T12:10:00Z"
+        }
+      ]
+    }
+    ```
+  - `category` enum (4 categories): `"slides"` | `"textbook"` | `"exam_paper"` | `"notes"`
+
+- `PATCH /local/materials/{material_id}`
+  - Request: `{ "category": "exam_paper", "chapter_id": "ch_02J..." }`
+  - `200 OK`: Updated material object.
+
+- `PUT /local/questions/{question_id}/figures` (Manual figure rebinding/correction)
+  - Request: `{ "figure_rel_paths": ["subjects/sub_01J.../figures/q_01_0.png"] }`
+  - `200 OK`: `{ "question_id": "q_01J...", "figure_count": 1, "figure_urls": ["/local/files/figure/q_01J.../0"] }`
+
+### 5.4 AI Tutor Chat & Mode B Prompt Pack
+
+- `POST /local/subjects/{id}/chat`
+  - Request:
+    ```json
+    {
+      "mode": "concept",
+      "query": "快速排序的平均时间复杂度是多少？",
+      "image_base64": null,
+      "chapter_id": null
+    }
+    ```
+  - `mode` enum: `"concept"` | `"solve_problem"`
+  - `200 OK`: Structured Chat Citation Schema (§3.1).
+
+- `POST /local/subjects/{id}/prompt-pack` (Mode B — available WITHOUT user LLM API key)
+  - Request:
+    ```json
+    {
+      "mode": "concept",
+      "query": "快速排序的平均时间复杂度是多少？",
+      "chapter_id": null
+    }
+    ```
+  - `200 OK`:
+    ```json
+    {
+      "prompt_text": "你是一名中国大学课程《数据结构》的本校助教...\n[S1] 第05章_内部排序.pptx (第14页): ...\n问题: 快速排序的平均时间复杂度是多少？",
+      "sources": [
+        {
+          "ref_id": "S1",
+          "material_id": "mat_01J...",
+          "filename": "第05章_内部排序.pptx",
+          "preview_page_no": 14,
+          "chunk_id": "chk_01J...",
+          "snippet": "快速排序基于分治思想..."
+        }
+      ]
+    }
+    ```
+
+### 5.5 Anti-Spoiler Quiz & Offline Review Loop
+
+- `GET /local/subjects/{id}/questions?chapter_id=...&wrong_only=false&reveal_cached=false`
+  - Default (`reveal_cached=false`): `reference_answer_md` and `last_feedback_md` MUST be omitted/`null` to prevent spoilers.
+  - When `reveal_cached=true` (used when student clicks "离线查看已缓存解析" on a single item): returns cached `reference_answer_md` and `last_feedback_md`.
+  - `200 OK`:
+    ```json
+    {
+      "questions": [
+        {
+          "question_id": "q_01J...",
+          "subject_id": "sub_01J...",
+          "chapter_id": "ch_01J...",
+          "question_type": "choice",
+          "stem_md": "下列排序算法中，平均时间复杂度为 $O(n \\log n)$ 且不稳定的是（ ）\nA. 归并排序  B. 快速排序  C. 堆排序  D. 插入排序",
+          "options": ["A", "B", "C", "D"],
+          "figure_urls": ["/local/files/figure/q_01J.../0"],
+          "has_cached_answer": true,
+          "reference_answer_md": null,
+          "last_feedback_md": null,
+          "mastery_level": "unattempted"
+        }
+      ]
+    }
+    ```
+  - `question_type` enum: `"choice"` | `"multi_choice"` | `"fill_blank"` | `"subjective"`
+  - `mastery_level` enum: `"unattempted"` | `"wrong"` | `"partial"` | `"mastered"`
+
+- `POST /local/questions/{qid}/submit`
+  - Request:
+    ```json
+    {
+      "user_answer": "B",
+      "answer_image_base64": null,
+      "offline_local_grade": false
+    }
+    ```
+  - `200 OK`:
+    ```json
+    {
+      "question_id": "q_01J...",
+      "is_correct": true,
+      "score_pct": 100,
+      "mastery_level": "mastered",
+      "feedback_md": "回答正确，快速排序不稳定，平均时间复杂度为 $O(n \\log n)$。",
+      "reference_answer_md": "正确答案：B。归并排序和插入排序稳定；快速排序和堆排序不稳定。",
+      "sources": []
+    }
+    ```

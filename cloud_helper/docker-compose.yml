@@ -1,0 +1,18 @@
+services:
+  cloud_helper:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: exam-prep-cloud-helper
+    restart: unless-stopped
+    env_file:
+      - ../.env
+    ports:
+      - "${CLOUD_HELPER_PORT:-8080}:8080"
+    volumes:
+      - cloud_helper_data:/data
+    environment:
+      CLOUD_HELPER_DB_PATH: /data/cloud_helper.db
+
+volumes:
+  cloud_helper_data:
