@@ -1,0 +1,163 @@
+export interface ApiErrorPayload {
+  error_code: string;
+  message: string;
+  detail?: unknown;
+}
+
+export interface UserInfo {
+  user_id: string;
+  email: string;
+  role: "admin" | "student";
+}
+
+export interface DesktopSession {
+  accessToken: string;
+  expiresAt: string;
+  cachedAt?: number;
+  user: UserInfo;
+}
+
+export interface RuntimeConfig {
+  localApiToken: string;
+  localAgentUrl: string;
+  cloudHelperUrl: string;
+}
+
+export interface RegisterConfig {
+  require_invite_code: boolean;
+  has_admin: boolean;
+}
+
+export interface SystemStatus {
+  require_invite_code: boolean;
+  libreoffice_available: boolean;
+  disk_free_bytes: number;
+  total_users: number;
+  embedding_model: string;
+}
+
+export type LLMProvider = "deepseek" | "openai" | "anthropic" | "gemini" | "custom_openai";
+
+export interface LLMSettings {
+  has_api_key: boolean;
+  provider: LLMProvider;
+  base_url: string;
+  fast_model: string;
+  reasoning_model: string;
+  supports_web_search: boolean;
+  api_key_masked: string | null;
+}
+
+export interface ChapterItem {
+  chapter_id: string;
+  title: string;
+  order_no: number;
+  parent_id: string | null;
+}
+
+export interface SubjectItem {
+  subject_id: string;
+  name: string;
+  book_title: string | null;
+  isbn: string | null;
+  chapter_count?: number;
+  material_count?: number;
+  question_count?: number;
+  chapters?: ChapterItem[];
+  needs_toc_fallback?: boolean;
+  created_at?: string;
+}
+
+export type MaterialCategory = "slides" | "textbook" | "exam_paper" | "notes";
+
+export interface MaterialItem {
+  material_id: string;
+  subject_id: string;
+  chapter_id: string | null;
+  filename: string;
+  category: MaterialCategory;
+  preview_rel_path: string;
+  page_count: number;
+  status: string;
+  created_at: string;
+}
+
+export interface LocalTaskStatus {
+  task_id: string;
+  status: "pending" | "running" | "done" | "failed";
+  progress_pct: number;
+  stage: string;
+  material_ids?: string[];
+  error?: ApiErrorPayload | null;
+}
+
+export interface CitationSource {
+  ref_id: string;
+  material_id: string;
+  filename: string;
+  preview_page_no: number;
+  chunk_id: string;
+  snippet: string;
+}
+
+export interface WebSource {
+  title: string;
+  url: string;
+  snippet: string;
+}
+
+export type ChatBadge =
+  | "local_slides"
+  | "web_verified_supplement"
+  | "web_search"
+  | "model_derived"
+  | "web_search_unavailable";
+
+export interface ChatResponse {
+  answer_md: string;
+  badge: ChatBadge;
+  top_score: number;
+  warning_banner: string | null;
+  sources: CitationSource[];
+  web_sources: WebSource[];
+}
+
+export interface PromptPackResponse {
+  prompt_text: string;
+  sources: CitationSource[];
+}
+
+export interface QuizQuestion {
+  question_id: string;
+  subject_id: string;
+  chapter_id: string | null;
+  question_type: "choice" | "multi_choice" | "fill_blank" | "subjective";
+  stem_md: string;
+  options: string[];
+  figure_urls: string[];
+  has_cached_answer: boolean;
+  reference_answer_md: string | null;
+  last_feedback_md: string | null;
+  mastery_level: "unattempted" | "wrong" | "partial" | "mastered";
+}
+
+export interface QuizSubmitResponse {
+  question_id: string;
+  is_correct: boolean;
+  score_pct: number;
+  mastery_level: "unattempted" | "wrong" | "partial" | "mastered";
+  feedback_md: string;
+  reference_answer_md: string;
+  sources: CitationSource[];
+}
+
+declare global {
+  interface Window {
+    desktopBridge?: {
+      getRuntimeConfig: () => Promise<RuntimeConfig>;
+      saveSession: (session: DesktopSession) => Promise<{ ok: boolean }>;
+      loadCachedSession: () => Promise<DesktopSession | null>;
+      clearSession: () => Promise<{ ok: boolean }>;
+    };
+  }
+}
