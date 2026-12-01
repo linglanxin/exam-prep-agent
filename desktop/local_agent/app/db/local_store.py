@@ -133,6 +133,7 @@ class LocalStore:
                     figure_urls_json TEXT NOT NULL DEFAULT '[]',
                     reference_answer_md TEXT,
                     last_feedback_md TEXT,
+                    last_user_answer TEXT,
                     mastery_level TEXT NOT NULL DEFAULT 'unattempted'
                         CHECK(mastery_level IN ('unattempted', 'wrong', 'partial', 'mastered')),
                     created_at TEXT NOT NULL
@@ -153,6 +154,9 @@ class LocalStore:
             ]
             for stmt in ddl:
                 self._conn.execute(stmt)
+            cols = {r["name"] for r in self._conn.execute("PRAGMA table_info(exam_questions)").fetchall()}
+            if "last_user_answer" not in cols:
+                self._conn.execute("ALTER TABLE exam_questions ADD COLUMN last_user_answer TEXT")
             self._conn.commit()
 
     def resolve_safe_rel_path(self, rel_path: str) -> Path:
@@ -462,6 +466,7 @@ class LocalStore:
         query_text: str,
         query_embedding: list[float] | None,
         top_k: int = 6,
+        chapter_id: str | None = None,
     ) -> list[dict[str, Any]]:
         """Hybrid subject-scoped retrieval combining sqlite-vec cosine similarity and FTS5/lexical match."""
         scores: dict[str, float] = {}
@@ -471,7 +476,7 @@ class LocalStore:
             if query_embedding is not None:
                 vec_rows = self._conn.execute(
                     """
-                    SELECT kc.chunk_id, kc.material_id, kc.preview_page_no, kc.content, m.filename, v.distance
+                    SELECT kc.chunk_id, kc.material_id, kc.chapter_id, kc.preview_page_no, kc.content, m.filename, v.distance
                     FROM knowledge_chunks_vec v
                     JOIN knowledge_chunks kc ON kc.rowid = v.chunk_rowid
                     JOIN materials m ON m.material_id = kc.material_id
@@ -481,6 +486,8 @@ class LocalStore:
                     (serialize_f32(query_embedding), max(top_k * 3, 18), subject_id),
                 ).fetchall()
                 for r in vec_rows:
+                    if chapter_id and r["chapter_id"] and r["chapter_id"] != chapter_id:
+                        continue
                     cid = r["chunk_id"]
                     cosine_sim = max(0.0, min(1.0, 1.0 - float(r["distance"])))
                     scores[cid] = max(scores.get(cid, 0.0), cosine_sim * 0.75)
@@ -492,7 +499,7 @@ class LocalStore:
                 try:
                     fts_rows = self._conn.execute(
                         """
-                        SELECT kc.chunk_id, kc.material_id, kc.preview_page_no, kc.content, m.filename
+                        SELECT kc.chunk_id, kc.material_id, kc.chapter_id, kc.preview_page_no, kc.content, m.filename
                         FROM knowledge_chunks_fts f
                         JOIN knowledge_chunks kc ON kc.chunk_id = f.chunk_id
                         JOIN materials m ON m.material_id = kc.material_id
@@ -502,8 +509,10 @@ class LocalStore:
                         (safe_query, subject_id, top_k * 2),
                     ).fetchall()
                     for r in fts_rows:
+                        if chapter_id and r["chapter_id"] and r["chapter_id"] != chapter_id:
+                            continue
                         cid = r["chunk_id"]
-                        scores[cid] = scores.get(cid, 0.0) + 0.25
+                        scores[cid] = min(1.0, scores.get(cid, 0.0) + 0.25)
                         records.setdefault(cid, dict(r))
                 except sqlite3.OperationalError:
                     pass
@@ -512,7 +521,7 @@ class LocalStore:
             if query_text.strip():
                 like_rows = self._conn.execute(
                     """
-                    SELECT kc.chunk_id, kc.material_id, kc.preview_page_no, kc.content, m.filename
+                    SELECT kc.chunk_id, kc.material_id, kc.chapter_id, kc.preview_page_no, kc.content, m.filename
                     FROM knowledge_chunks kc
                     JOIN materials m ON m.material_id = kc.material_id
                     WHERE kc.subject_id = ? AND kc.content LIKE ?
@@ -521,6 +530,8 @@ class LocalStore:
                     (subject_id, f"%{query_text.strip()}%", top_k),
                 ).fetchall()
                 for r in like_rows:
+                    if chapter_id and r["chapter_id"] and r["chapter_id"] != chapter_id:
+                        continue
                     cid = r["chunk_id"]
                     scores[cid] = min(1.0, scores.get(cid, 0.0) + 0.30)
                     records.setdefault(cid, dict(r))
@@ -577,13 +588,49 @@ class LocalStore:
             row = self._conn.execute("SELECT * FROM exam_questions WHERE question_id = ?", (question_id,)).fetchone()
             return dict(row) if row else None
 
-    def list_exam_questions(self, subject_id: str) -> list[dict[str, Any]]:
+    def list_exam_questions(
+        self,
+        subject_id: str,
+        *,
+        chapter_id: str | None = None,
+        wrong_only: bool = False,
+    ) -> list[dict[str, Any]]:
+        query = "SELECT * FROM exam_questions WHERE subject_id = ?"
+        params: list[Any] = [subject_id]
+        if chapter_id:
+            query += " AND chapter_id = ?"
+            params.append(chapter_id)
+        if wrong_only:
+            query += " AND mastery_level IN ('wrong', 'partial')"
+        query += " ORDER BY created_at ASC"
         with self._lock:
-            rows = self._conn.execute(
-                "SELECT * FROM exam_questions WHERE subject_id = ? ORDER BY created_at ASC",
-                (subject_id,),
-            ).fetchall()
+            rows = self._conn.execute(query, params).fetchall()
             return [dict(r) for r in rows]
+
+    def update_question_grading(
+        self,
+        question_id: str,
+        *,
+        user_answer: str,
+        feedback_md: str,
+        reference_answer_md: str | None,
+        mastery_level: str,
+    ) -> dict[str, Any]:
+        with self._lock:
+            current = self.get_exam_question(question_id)
+            if not current:
+                raise AppError(404, "NOT_FOUND", "题目不存在")
+            final_ref = reference_answer_md if reference_answer_md is not None else current["reference_answer_md"]
+            self._conn.execute(
+                """
+                UPDATE exam_questions
+                SET last_user_answer = ?, last_feedback_md = ?, reference_answer_md = ?, mastery_level = ?
+                WHERE question_id = ?
+                """,
+                (user_answer, feedback_md, final_ref, mastery_level, question_id),
+            )
+            self._conn.commit()
+            return self.get_exam_question(question_id)  # type: ignore[return-value]
 
     def update_question_figures(self, question_id: str, figure_rel_paths: list[str]) -> dict[str, Any]:
         for rel in figure_rel_paths:
