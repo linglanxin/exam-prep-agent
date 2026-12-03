@@ -557,5 +557,14 @@ func TestGate1_PDFConvertCleanupTimeoutFailureAndQuota(t *testing.T) {
 		t.Fatalf("expected 502 on conversion failure, got %d: %s", failRec.Code, failRec.Body.String())
 	}
 	assertTempDirEmpty(t, timeoutTemp)
+
+	// Case D: legacy .ppt and .doc extensions are also accepted (502 from fake-fail runner, not 400).
+	for _, legacyName := range []string{"legacy.ppt", "legacy.doc"} {
+		legacyRec := timeoutEnv.doUploadPDF(legacyName, []byte("fake-legacy"), timeoutToken)
+		if legacyRec.Code != http.StatusBadGateway {
+			t.Fatalf("expected %s to pass extension check and hit 502 runner, got %d: %s", legacyName, legacyRec.Code, legacyRec.Body.String())
+		}
+		assertTempDirEmpty(t, timeoutTemp)
+	}
 	_ = token
 }

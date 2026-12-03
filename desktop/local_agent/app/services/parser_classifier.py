@@ -10,6 +10,29 @@ from pypdf import PdfReader
 from app.services.llm_router import LLMRouter
 
 
+def _extract_pdf_pages_text(pdf_path: Path, llm_router: LLMRouter) -> list[dict[str, Any]]:
+    pages: list[dict[str, Any]] = []
+    reader = PdfReader(str(pdf_path))
+    pdf_doc = None
+    try:
+        for page_no, page in enumerate(reader.pages, start=1):
+            txt = (page.extract_text() or "").strip()
+            if not txt:
+                if pdf_doc is None:
+                    pdf_doc = pdfium.PdfDocument(str(pdf_path))
+                if page_no - 1 < len(pdf_doc):
+                    bitmap = pdf_doc[page_no - 1].render(scale=1.5)
+                    pil_img = bitmap.to_pil()
+                    buf = io.BytesIO()
+                    pil_img.save(buf, format="PNG")
+                    txt = llm_router.ocr_image(buf.getvalue()).strip()
+            pages.append({"preview_page_no": page_no, "text": txt or f"[第{page_no}页]"})
+    finally:
+        if pdf_doc is not None:
+            pdf_doc.close()
+    return pages or [{"preview_page_no": 1, "text": pdf_path.stem}]
+
+
 def extract_pages_text(
     source_path: Path,
     preview_pdf_path: Path,
@@ -40,8 +63,13 @@ def extract_pages_text(
         doc = Document(str(source_path))
         paragraphs = [p.text.strip() for p in doc.paragraphs if p.text.strip()]
         joined = "\n".join(paragraphs) or source_path.stem
-        reader = PdfReader(str(preview_pdf_path)) if preview_pdf_path.exists() else None
-        total_pages = max(1, len(reader.pages)) if reader else 1
+        total_pages = 1
+        if preview_pdf_path.exists():
+            try:
+                reader = PdfReader(str(preview_pdf_path))
+                total_pages = max(1, len(reader.pages))
+            except Exception:
+                total_pages = 1
         step = max(1, (len(joined) + total_pages - 1) // total_pages)
         for idx in range(total_pages):
             chunk = joined[idx * step : (idx + 1) * step].strip()
@@ -49,26 +77,16 @@ def extract_pages_text(
                 pages.append({"preview_page_no": idx + 1, "text": chunk or source_path.stem})
         return pages
 
+    if ext in (".ppt", ".doc"):
+        if preview_pdf_path.exists():
+            try:
+                return _extract_pdf_pages_text(preview_pdf_path, llm_router)
+            except Exception:
+                pass
+        return [{"preview_page_no": 1, "text": source_path.stem}]
+
     if ext == ".pdf":
-        reader = PdfReader(str(source_path))
-        pdf_doc = None
-        try:
-            for page_no, page in enumerate(reader.pages, start=1):
-                txt = (page.extract_text() or "").strip()
-                if not txt:
-                    if pdf_doc is None:
-                        pdf_doc = pdfium.PdfDocument(str(source_path))
-                    if page_no - 1 < len(pdf_doc):
-                        bitmap = pdf_doc[page_no - 1].render(scale=1.5)
-                        pil_img = bitmap.to_pil()
-                        buf = io.BytesIO()
-                        pil_img.save(buf, format="PNG")
-                        txt = llm_router.ocr_image(buf.getvalue()).strip()
-                pages.append({"preview_page_no": page_no, "text": txt or f"[第{page_no}页]"})
-        finally:
-            if pdf_doc is not None:
-                pdf_doc.close()
-        return pages or [{"preview_page_no": 1, "text": source_path.stem}]
+        return _extract_pdf_pages_text(source_path, llm_router)
 
     if ext in (".png", ".jpg", ".jpeg"):
         ocr_text = llm_router.ocr_image(source_path.read_bytes()).strip()

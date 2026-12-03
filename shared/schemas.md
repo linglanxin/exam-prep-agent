@@ -18,6 +18,7 @@
    - `local_agent` (`/local/*` including `/local/files/*`) requires:
      - `X-Local-Token: <32-byte-random-hex>` matching `LOCAL_API_TOKEN`.
      - `Origin` header matching the allowlist (Electron renderer origin / Vite localhost dev origin) when `Origin` is present.
+     - Optional `X-Cloud-Token: <jwt_token>` forwarded by desktop renderer to synchronize cloud JWT for embedding proxy and PDF fallback conversion.
 4. **Relative Path Storage Rule**:
    - Local SQLite tables (`materials`, `exam_questions`) MUST store ONLY relative paths (`subjects/<subject_id>/previews/<file>.pdf`, `subjects/<subject_id>/figures/<file>.png`). Absolute disk paths MUST NEVER be returned to the renderer.
 
@@ -282,7 +283,7 @@ Renderer MUST access local PDFs and cropped figures exclusively via authenticate
     }
     ```
 
-- `POST /api/tools/convert-to-pdf` (`multipart/form-data`, field `file`, `<= 50MB`, `.pptx`/`.docx`)
+- `POST /api/tools/convert-to-pdf` (`multipart/form-data`, field `file`, `<= 50MB`, `.pptx`/`.ppt`/`.docx`/`.doc`)
   - `200 OK`: Binary `application/pdf` stream (`Content-Disposition: attachment; filename="converted.pdf"`).
 
 ---
@@ -389,7 +390,7 @@ All endpoints below require `X-Local-Token`.
 ### 5.3 Materials Upload, Classification & Figure Rebinding
 
 - `POST /local/subjects/{id}/materials` (`multipart/form-data`: `file` `<= 50MB`, optional `chapter_id`, optional `category`)
-  - Supported files: `.pdf`, `.pptx`, `.docx`, `.png`, `.jpg`, `.jpeg`, `.zip` (safe streaming extract: `<= 200MB`, `<= 200` files, no Zip Slip, no symlinks, skips `__MACOSX` & `.DS_Store`).
+  - Supported files: `.pdf`, `.pptx`, `.ppt`, `.docx`, `.doc`, `.png`, `.jpg`, `.jpeg`, `.zip` (safe streaming extract: `<= 200MB`, `<= 200` files, no Zip Slip, no symlinks, skips `__MACOSX` & `.DS_Store`).
   - `202 Accepted`: Async Task Status schema (§3.2).
 
 - `POST /local/subjects/{id}/materials/from-url`
@@ -410,19 +411,29 @@ All endpoints below require `X-Local-Token`.
           "chapter_id": "ch_01J...",
           "filename": "第05章_内部排序.pptx",
           "category": "slides",
+          "raw_rel_path": "subjects/sub_01J.../raw/mat_01J....pptx",
           "preview_rel_path": "subjects/sub_01J.../previews/mat_01J....pdf",
           "page_count": 42,
           "status": "ready",
+          "preview_error": null,
           "created_at": "2026-12-01T12:10:00Z"
         }
       ]
     }
     ```
-  - `category` enum (4 categories): `"slides"` | `"textbook"` | `"exam_paper"` | `"notes"`
+  - `category` enum: `"textbook"` | `"slides"` | `"exam_paper"` | `"examples"` | `"syllabus"` (legacy `"notes"` also accepted for backward compatibility)
 
 - `PATCH /local/materials/{material_id}`
   - Request: `{ "category": "exam_paper", "chapter_id": "ch_02J..." }`
   - `200 OK`: Updated material object.
+
+- `POST /local/materials/{material_id}/regenerate-preview`
+  - Re-converts the material's original file to preview PDF (validating non-empty page count) and updates `page_count`, `status`, and `preview_error`.
+  - `200 OK`: Updated material object.
+
+- `DELETE /local/materials/{material_id}`
+  - Cascade-deletes `materials`, `knowledge_chunks`, `knowledge_chunks_vec`, `knowledge_chunks_fts`, and `exam_questions` rows plus disk files (raw file, preview PDF, and unreferenced cropped figures).
+  - `200 OK`: `{ "deleted": true, "material_id": "mat_01J...", "deleted_chunks": 12, "deleted_questions": 3, "deleted_files": 5 }`
 
 - `PUT /local/questions/{question_id}/figures` (Manual figure rebinding/correction)
   - Request: `{ "figure_rel_paths": ["subjects/sub_01J.../figures/q_01_0.png"] }`

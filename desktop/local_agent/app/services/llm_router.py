@@ -43,7 +43,7 @@ PROVIDER_DEFAULTS: dict[str, dict[str, Any]] = {
     },
 }
 
-VALID_CATEGORIES = ("slides", "textbook", "exam_paper", "notes")
+VALID_CATEGORIES = ("textbook", "slides", "exam_paper", "examples", "syllabus", "notes")
 
 
 def mask_api_key(api_key: str) -> str | None:
@@ -378,7 +378,7 @@ class LLMRouter:
                 f"文件名: {filename}\n"
                 f"可选章节:\n{chapter_desc}\n"
                 f"正文片段:\n{sample_text[:1500]}\n\n"
-                '请严格输出 JSON: {"category": "slides|textbook|exam_paper|notes", "chapter_id": "<id或null>"}'
+                '请严格输出 JSON: {"category": "textbook|slides|exam_paper|examples|syllabus", "chapter_id": "<id或null>"}'
             )
             raw = self.complete_fast("你是大学课程资料分类助手，只输出合法 JSON。", prompt)
             match = re.search(r"\{.*\}", raw, re.DOTALL)
@@ -395,12 +395,14 @@ class LLMRouter:
 
         lower = (filename + " " + sample_text[:400]).lower()
         category = "slides"
-        if any(k in lower for k in ("试卷", "真题", "期中", "期末", "exam", "quiz", "选择题", "填空题")):
+        if any(k in lower for k in ("试卷", "真题", "期中", "期末", "模拟卷", "exam", "quiz")):
             category = "exam_paper"
+        elif any(k in lower for k in ("例题", "习题", "作业", "练习", "题解", "homework", "exercise", "example")):
+            category = "examples"
+        elif any(k in lower for k in ("考纲", "大纲", "提纲", "考点", "复习重点", "笔记", "总结", "syllabus", "outline", "notes", "summary")):
+            category = "syllabus"
         elif any(k in lower for k in ("教材", "课本", "textbook", "出版社")):
             category = "textbook"
-        elif any(k in lower for k in ("笔记", "总结", "提纲", "notes", "summary")):
-            category = "notes"
 
         matched_cid = None
         for ch in chapters:

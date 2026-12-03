@@ -21,6 +21,7 @@ export interface RuntimeConfig {
   localApiToken: string;
   localAgentUrl: string;
   cloudHelperUrl: string;
+  pdfjsAssetBaseUrl?: string;
 }
 
 export interface RegisterConfig {
@@ -68,7 +69,7 @@ export interface SubjectItem {
   created_at?: string;
 }
 
-export type MaterialCategory = "slides" | "textbook" | "exam_paper" | "notes";
+export type MaterialCategory = "textbook" | "slides" | "exam_paper" | "examples" | "syllabus" | "notes";
 
 export interface MaterialItem {
   material_id: string;
@@ -76,9 +77,11 @@ export interface MaterialItem {
   chapter_id: string | null;
   filename: string;
   category: MaterialCategory;
+  raw_rel_path?: string;
   preview_rel_path: string;
   page_count: number;
   status: string;
+  preview_error?: string | null;
   created_at: string;
 }
 
@@ -158,6 +161,7 @@ declare global {
       saveSession: (session: DesktopSession) => Promise<{ ok: boolean }>;
       loadCachedSession: () => Promise<DesktopSession | null>;
       clearSession: () => Promise<{ ok: boolean }>;
+      openMaterialRawFile?: (rawRelPath: string) => Promise<{ ok: boolean; error?: string }>;
     };
   }
 }

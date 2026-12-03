@@ -22,7 +22,7 @@ import (
 // CommandFunc executes conversion for inputPath inside workDir and returns the output PDF path.
 type CommandFunc func(ctx context.Context, workDir, inputPath, outDir string) (string, error)
 
-// PDFHandler converts uploaded .pptx/.docx files to PDF in an isolated temp directory.
+// PDFHandler converts uploaded .pptx/.ppt/.docx/.doc files to PDF in an isolated temp directory.
 type PDFHandler struct {
 	DB         *sql.DB
 	Cfg        config.Config
@@ -56,7 +56,7 @@ func (h *PDFHandler) Handle(c *gin.Context) {
 			httpx.JSONError(c, http.StatusRequestEntityTooLarge, "FILE_TOO_LARGE", "上传文件超过大小限制", nil)
 			return
 		}
-		httpx.JSONError(c, http.StatusBadRequest, "INVALID_REQUEST", "请通过 multipart 表单字段 file 上传 .pptx 或 .docx 文件", nil)
+		httpx.JSONError(c, http.StatusBadRequest, "INVALID_REQUEST", "请通过 multipart 表单字段 file 上传 .pptx/.ppt/.docx/.doc 文件", nil)
 		return
 	}
 	if fileHeader.Size > maxBytes {
@@ -67,8 +67,8 @@ func (h *PDFHandler) Handle(c *gin.Context) {
 	}
 
 	ext := strings.ToLower(filepath.Ext(fileHeader.Filename))
-	if ext != ".pptx" && ext != ".docx" {
-		httpx.JSONError(c, http.StatusBadRequest, "INVALID_REQUEST", "仅支持转换 .pptx 或 .docx 文件", nil)
+	if ext != ".pptx" && ext != ".ppt" && ext != ".docx" && ext != ".doc" {
+		httpx.JSONError(c, http.StatusBadRequest, "INVALID_REQUEST", "仅支持转换 .pptx/.ppt/.docx/.doc 文件", nil)
 		return
 	}
 

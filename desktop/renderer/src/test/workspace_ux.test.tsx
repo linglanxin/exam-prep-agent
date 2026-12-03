@@ -1,0 +1,384 @@
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { resetRuntimeConfigForTests, setAccessToken } from "@/lib/api";
+import type { LLMSettings, MaterialItem, SubjectItem } from "@/lib/types";
+import { Workspace } from "@/pages/Workspace";
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+const subject: SubjectItem = {
+  subject_id: "sub_ds",
+  name: "数据结构",
+  book_title: "数据结构（C语言版）",
+  isbn: "9787302147510",
+};
+
+const llmSettings: LLMSettings = {
+  has_api_key: true,
+  provider: "deepseek",
+  base_url: "https://api.deepseek.com",
+  fast_model: "deepseek-flash",
+  reasoning_model: "deepseek-v4-pro",
+  supports_web_search: true,
+  api_key_masked: "sk-****1234",
+};
+
+describe("Workspace UX fixes: Category Tree, Batch Upload, Double-Click Preview & Context Menu", () => {
+  let openRawMock: ReturnType<typeof vi.fn>;
+
+  beforeEach(() => {
+    resetRuntimeConfigForTests();
+    localStorage.clear();
+    vi.restoreAllMocks();
+    setAccessToken("cloud-jwt-token");
+    openRawMock = vi.fn().mockResolvedValue({ ok: true });
+    window.desktopBridge = {
+      getRuntimeConfig: vi.fn().mockResolvedValue({
+        localApiToken: "test-local-token-32bytes",
+        localAgentUrl: "http://127.0.0.1:18765",
+        cloudHelperUrl: "http://127.0.0.1:8080",
+        pdfjsAssetBaseUrl: "/pdfjs",
+      }),
+      saveSession: vi.fn().mockResolvedValue({ ok: true }),
+      loadCachedSession: vi.fn().mockResolvedValue(null),
+      clearSession: vi.fn().mockResolvedValue({ ok: true }),
+      openMaterialRawFile: openRawMock,
+    };
+  });
+
+  afterEach(() => {
+    delete window.desktopBridge;
+    vi.unstubAllGlobals();
+  });
+
+  it("1. Groups materials by 5 categories, hides empty ones, sorts naturally, and toggles collapse via chevron & double-click", async () => {
+    const materials: MaterialItem[] = [
+      {
+        material_id: "mat_s3",
+        subject_id: "sub_ds",
+        chapter_id: null,
+        filename: "3.4 树与二叉树.pptx",
+        category: "slides",
+        raw_rel_path: "subjects/sub_ds/raw/mat_s3.pptx",
+        preview_rel_path: "subjects/sub_ds/previews/mat_s3.pdf",
+        page_count: 27,
+        status: "ready",
+        created_at: "2026-12-01T00:00:00Z",
+      },
+      {
+        material_id: "mat_s10",
+        subject_id: "sub_ds",
+        chapter_id: null,
+        filename: "1.10 栈与队列.pptx",
+        category: "slides",
+        raw_rel_path: "subjects/sub_ds/raw/mat_s10.pptx",
+        preview_rel_path: "subjects/sub_ds/previews/mat_s10.pdf",
+        page_count: 19,
+        status: "ready",
+        created_at: "2026-12-01T00:00:01Z",
+      },
+      {
+        material_id: "mat_s2",
+        subject_id: "sub_ds",
+        chapter_id: null,
+        filename: "1.2 线性表.pptx",
+        category: "slides",
+        raw_rel_path: "subjects/sub_ds/raw/mat_s2.pptx",
+        preview_rel_path: "subjects/sub_ds/previews/mat_s2.pdf",
+        page_count: 22,
+        status: "ready",
+        created_at: "2026-12-01T00:00:02Z",
+      },
+      {
+        material_id: "mat_tb1",
+        subject_id: "sub_ds",
+        chapter_id: null,
+        filename: "数据结构教材.pdf",
+        category: "textbook",
+        raw_rel_path: "subjects/sub_ds/raw/mat_tb1.pdf",
+        preview_rel_path: "subjects/sub_ds/previews/mat_tb1.pdf",
+        page_count: 198,
+        status: "ready",
+        created_at: "2026-12-01T00:00:03Z",
+      },
+    ];
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.endsWith("/local/subjects/sub_ds/materials")) {
+          return jsonResponse({ materials });
+        }
+        if (url.includes("/local/files/preview/")) {
+          return new Response(new Uint8Array([37, 80, 68, 70, 45]), {
+            status: 200,
+            headers: { "Content-Type": "application/pdf" },
+          });
+        }
+        return jsonResponse({}, 404);
+      })
+    );
+
+    render(<Workspace subject={subject} offlineMode={false} llmSettings={llmSettings} />);
+
+    // Textbook and slides exist; exam_paper/examples/syllabus should NOT appear
+    const textbookFolder = await screen.findByTestId("category-folder-textbook");
+    const slidesFolder = await screen.findByTestId("category-folder-slides");
+    expect(textbookFolder).toHaveTextContent("教材 (1)");
+    expect(slidesFolder).toHaveTextContent("课件 (3)");
+    expect(screen.queryByTestId("category-folder-exam_paper")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("category-folder-examples")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("category-folder-syllabus")).not.toBeInTheDocument();
+
+    // Natural sort order inside slides: 1.2 -> 1.10 -> 3.4
+    const slideItems = within(slidesFolder).getAllByRole("listitem");
+    expect(slideItems.map((el) => el.textContent)).toEqual([
+      expect.stringContaining("1.2 线性表.pptx"),
+      expect.stringContaining("1.10 栈与队列.pptx"),
+      expect.stringContaining("3.4 树与二叉树.pptx"),
+    ]);
+
+    // Click chevron collapses slides folder
+    fireEvent.click(screen.getByTestId("category-toggle-slides"));
+    expect(screen.queryByTestId("material-item-mat_s2")).not.toBeInTheDocument();
+
+    // Double-click folder header expands slides folder again
+    fireEvent.doubleClick(within(slidesFolder).getByText("课件 (3)"));
+    expect(screen.getByTestId("material-item-mat_s2")).toBeInTheDocument();
+  });
+
+  it("2. Double-clicking / clicking material loads preview & '用系统默认程序打开原件' invokes desktopBridge", async () => {
+    const materials: MaterialItem[] = [
+      {
+        material_id: "mat_1",
+        subject_id: "sub_ds",
+        chapter_id: null,
+        filename: "1.1 绪论.pptx",
+        category: "slides",
+        raw_rel_path: "subjects/sub_ds/raw/mat_1.pptx",
+        preview_rel_path: "subjects/sub_ds/previews/mat_1.pdf",
+        page_count: 12,
+        status: "ready",
+        created_at: "2026-12-01T00:00:00Z",
+      },
+      {
+        material_id: "mat_2",
+        subject_id: "sub_ds",
+        chapter_id: null,
+        filename: "2.1 栈.pptx",
+        category: "slides",
+        raw_rel_path: "subjects/sub_ds/raw/mat_2.pptx",
+        preview_rel_path: "subjects/sub_ds/previews/mat_2.pdf",
+        page_count: 27,
+        status: "ready",
+        created_at: "2026-12-01T00:00:01Z",
+      },
+    ];
+
+    const previewCalls: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.endsWith("/local/subjects/sub_ds/materials")) {
+          return jsonResponse({ materials });
+        }
+        if (url.includes("/local/files/preview/")) {
+          previewCalls.push(url);
+          return new Response(new Uint8Array([37, 80, 68, 70, 45]), {
+            status: 200,
+            headers: { "Content-Type": "application/pdf" },
+          });
+        }
+        return jsonResponse({}, 404);
+      })
+    );
+
+    render(<Workspace subject={subject} offlineMode={false} llmSettings={llmSettings} />);
+
+    const item2 = await screen.findByTestId("material-item-mat_2");
+    fireEvent.doubleClick(item2);
+
+    await waitFor(() => {
+      expect(screen.getByTestId("pdf-preview-pane")).toHaveTextContent("2.1 栈.pptx");
+      expect(previewCalls.some((u) => u.endsWith("/local/files/preview/mat_2"))).toBe(true);
+    });
+
+    fireEvent.click(screen.getByTestId("open-raw-file-btn"));
+    expect(openRawMock).toHaveBeenCalledWith("subjects/sub_ds/raw/mat_2.pptx");
+  });
+
+  it("3. Multi-file selection and drag-and-drop import all files sequentially with batch progress", async () => {
+    const materials: MaterialItem[] = [];
+    const uploadedNames: string[] = [];
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.endsWith("/local/subjects/sub_ds/materials") && (!init?.method || init.method === "GET")) {
+          return jsonResponse({ materials: [...materials] });
+        }
+        if (url.endsWith("/local/subjects/sub_ds/materials") && init?.method === "POST") {
+          const form = init.body as FormData;
+          const f = form.get("file") as File;
+          uploadedNames.push(f.name);
+          const idx = uploadedNames.length;
+          const mid = `mat_up_${idx}`;
+          materials.push({
+            material_id: mid,
+            subject_id: "sub_ds",
+            chapter_id: null,
+            filename: f.name,
+            category: "slides",
+            raw_rel_path: `subjects/sub_ds/raw/${mid}.pptx`,
+            preview_rel_path: `subjects/sub_ds/previews/${mid}.pdf`,
+            page_count: 10 + idx,
+            status: "ready",
+            created_at: `2026-12-01T00:00:0${idx}Z`,
+          });
+          return jsonResponse({ task_id: `task_${idx}`, status: "pending", progress_pct: 0, stage: "queued" }, 202);
+        }
+        if (url.includes("/local/tasks/")) {
+          return jsonResponse({
+            task_id: url.split("/").pop(),
+            status: "done",
+            progress_pct: 100,
+            stage: "completed",
+            material_ids: ["mat_up_1"],
+            error: null,
+          });
+        }
+        if (url.includes("/local/files/preview/")) {
+          return new Response(new Uint8Array([37, 80, 68, 70, 45]), {
+            status: 200,
+            headers: { "Content-Type": "application/pdf" },
+          });
+        }
+        return jsonResponse({}, 404);
+      })
+    );
+
+    render(<Workspace subject={subject} offlineMode={false} llmSettings={llmSettings} />);
+
+    const input = await screen.findByTestId("upload-material-input");
+    expect(input).toHaveAttribute("multiple");
+
+    const fileA = new File(["a"], "1.1_绪论.pptx", { type: "application/pptx" });
+    const fileB = new File(["b"], "1.2_线性表.pptx", { type: "application/pptx" });
+    const fileC = new File(["c"], "1.3_链表.ppt", { type: "application/vnd.ms-powerpoint" });
+
+    fireEvent.change(input, { target: { files: [fileA, fileB, fileC] } });
+
+    await waitFor(() => expect(uploadedNames).toEqual(["1.1_绪论.pptx", "1.2_线性表.pptx", "1.3_链表.ppt"]));
+    await waitFor(() => expect(screen.getByTestId("category-folder-slides")).toHaveTextContent("课件 (3)"));
+
+    // Also test drag-and-drop with 2 files
+    const dropzone = screen.getByTestId("upload-dropzone");
+    const fileD = new File(["d"], "2.1_栈.pptx", { type: "application/pptx" });
+    const fileE = new File(["e"], "2.2_队列.pptx", { type: "application/pptx" });
+    fireEvent.drop(dropzone, { dataTransfer: { files: [fileD, fileE] } });
+
+    await waitFor(() => expect(uploadedNames).toHaveLength(5));
+    await waitFor(() => expect(screen.getByTestId("category-folder-slides")).toHaveTextContent("课件 (5)"));
+  });
+
+  it("4. Right-click context menu supports secondary category submenu, preview regeneration, and confirmed cascade delete", async () => {
+    let materials: MaterialItem[] = [
+      {
+        material_id: "mat_a",
+        subject_id: "sub_ds",
+        chapter_id: null,
+        filename: "模拟卷A.pdf",
+        category: "slides",
+        raw_rel_path: "subjects/sub_ds/raw/mat_a.pdf",
+        preview_rel_path: "subjects/sub_ds/previews/mat_a.pdf",
+        page_count: 0,
+        status: "preview_failed",
+        preview_error: "云端转 PDF 失败: 临时测试错误",
+        created_at: "2026-12-01T00:00:00Z",
+      },
+    ];
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.endsWith("/local/subjects/sub_ds/materials")) {
+          return jsonResponse({ materials });
+        }
+        if (url.endsWith("/local/materials/mat_a") && init?.method === "PATCH") {
+          const body = JSON.parse(String(init.body));
+          materials = materials.map((m) => (m.material_id === "mat_a" ? { ...m, category: body.category } : m));
+          return jsonResponse(materials[0]);
+        }
+        if (url.endsWith("/local/materials/mat_a/regenerate-preview") && init?.method === "POST") {
+          materials = materials.map((m) =>
+            m.material_id === "mat_a" ? { ...m, status: "ready", preview_error: null, page_count: 8 } : m
+          );
+          return jsonResponse(materials[0]);
+        }
+        if (url.endsWith("/local/materials/mat_a") && init?.method === "DELETE") {
+          materials = [];
+          return jsonResponse({
+            deleted: true,
+            material_id: "mat_a",
+            deleted_chunks: 4,
+            deleted_questions: 2,
+            deleted_files: 3,
+          });
+        }
+        if (url.includes("/local/files/preview/mat_a")) {
+          return new Response(new Uint8Array([37, 80, 68, 70, 45]), {
+            status: 200,
+            headers: { "Content-Type": "application/pdf" },
+          });
+        }
+        return jsonResponse({}, 404);
+      })
+    );
+
+    render(<Workspace subject={subject} offlineMode={false} llmSettings={llmSettings} />);
+
+    // Preview failed material shows error + retry button in middle pane
+    const itemA = await screen.findByTestId("material-item-mat_a");
+    expect(itemA).toHaveTextContent("预览失败");
+    await waitFor(() => expect(screen.getByTestId("pdf-preview-error")).toHaveTextContent("云端转 PDF 失败"));
+    expect(screen.getByTestId("retry-preview-btn")).toBeInTheDocument();
+
+    // Right-click opens custom context menu
+    fireEvent.contextMenu(itemA, { clientX: 120, clientY: 160 });
+    expect(screen.getByTestId("material-context-menu")).toBeInTheDocument();
+
+    // Hover/click category trigger opens secondary submenu -> move to exam_paper
+    fireEvent.mouseEnter(screen.getByTestId("ctx-category-trigger").parentElement!);
+    expect(screen.getByTestId("ctx-category-submenu")).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("ctx-category-opt-exam_paper"));
+
+    await waitFor(() => expect(screen.getByTestId("category-folder-exam_paper")).toHaveTextContent("试卷 (1)"));
+    expect(screen.queryByTestId("category-folder-slides")).not.toBeInTheDocument();
+
+    // Regenerate preview via context menu
+    fireEvent.contextMenu(screen.getByTestId("material-item-mat_a"), { clientX: 120, clientY: 160 });
+    fireEvent.click(screen.getByTestId("ctx-regenerate-preview"));
+
+    await waitFor(() => expect(screen.getByTestId("material-item-mat_a")).toHaveTextContent("8 页"));
+    await waitFor(() => expect(screen.queryByTestId("pdf-preview-error")).not.toBeInTheDocument());
+
+    // Delete via context menu -> confirmation dialog -> confirms & clears middle pane
+    fireEvent.contextMenu(screen.getByTestId("material-item-mat_a"), { clientX: 120, clientY: 160 });
+    fireEvent.click(screen.getByTestId("ctx-delete"));
+
+    expect(screen.getByTestId("delete-material-modal")).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("confirm-delete-material-btn"));
+
+    await waitFor(() => expect(screen.queryByTestId("material-item-mat_a")).not.toBeInTheDocument());
+    expect(screen.queryByTestId("pdf-preview-pane")).not.toBeInTheDocument();
+  });
+});
