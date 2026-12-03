@@ -15,12 +15,13 @@ class EmbeddingClient:
         self.settings = settings
         self._embed_fn = embed_fn
 
-    def embed_texts(self, texts: list[str]) -> list[list[float]]:
+    def embed_texts(self, texts: list[str], cloud_auth_token: str | None = None) -> list[list[float]]:
         if not texts:
             return []
         if self._embed_fn is not None:
             return self._embed_fn(texts)
-        if not self.settings.cloud_auth_token:
+        token = (cloud_auth_token or self.settings.cloud_auth_token or "").strip()
+        if not token:
             raise AppError(401, "UNAUTHORIZED", "未登录云端账号，无法调用 bge-m3 向量化代理")
 
         url = f"{self.settings.cloud_helper_url}/api/proxy/embeddings"
@@ -28,7 +29,7 @@ class EmbeddingClient:
             with httpx.Client(timeout=30.0) as client:
                 resp = client.post(
                     url,
-                    headers={"Authorization": f"Bearer {self.settings.cloud_auth_token}"},
+                    headers={"Authorization": f"Bearer {token}"},
                     json={"inputs": texts},
                 )
         except httpx.HTTPError as exc:

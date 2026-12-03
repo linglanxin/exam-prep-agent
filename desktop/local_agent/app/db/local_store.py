@@ -87,11 +87,12 @@ class LocalStore:
                     subject_id TEXT NOT NULL REFERENCES subjects(subject_id) ON DELETE CASCADE,
                     chapter_id TEXT REFERENCES chapters(chapter_id) ON DELETE SET NULL,
                     filename TEXT NOT NULL,
-                    category TEXT NOT NULL CHECK(category IN ('slides', 'textbook', 'exam_paper', 'notes')),
+                    category TEXT NOT NULL CHECK(category IN ('textbook', 'slides', 'exam_paper', 'examples', 'syllabus', 'notes')),
                     raw_rel_path TEXT NOT NULL,
                     preview_rel_path TEXT NOT NULL,
                     page_count INTEGER NOT NULL DEFAULT 1,
                     status TEXT NOT NULL DEFAULT 'ready',
+                    preview_error TEXT,
                     created_at TEXT NOT NULL
                 )
                 """,
@@ -157,7 +158,75 @@ class LocalStore:
             cols = {r["name"] for r in self._conn.execute("PRAGMA table_info(exam_questions)").fetchall()}
             if "last_user_answer" not in cols:
                 self._conn.execute("ALTER TABLE exam_questions ADD COLUMN last_user_answer TEXT")
+            self._migrate_materials_schema_if_needed()
             self._conn.commit()
+
+    def _migrate_materials_schema_if_needed(self) -> None:
+        row = self._conn.execute(
+            "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'materials'"
+        ).fetchone()
+        if not row or not row["sql"]:
+            return
+        ddl_sql = str(row["sql"])
+        mat_cols = {r["name"] for r in self._conn.execute("PRAGMA table_info(materials)").fetchall()}
+        needs_rebuild = "'examples'" not in ddl_sql or "'syllabus'" not in ddl_sql
+        if needs_rebuild:
+            has_preview_error = "preview_error" in mat_cols
+            self._conn.commit()
+            self._conn.execute("PRAGMA foreign_keys=OFF;")
+            try:
+                self._conn.execute("BEGIN IMMEDIATE;")
+                self._conn.execute(
+                    """
+                    CREATE TABLE materials_new (
+                        material_id TEXT PRIMARY KEY,
+                        subject_id TEXT NOT NULL REFERENCES subjects(subject_id) ON DELETE CASCADE,
+                        chapter_id TEXT REFERENCES chapters(chapter_id) ON DELETE SET NULL,
+                        filename TEXT NOT NULL,
+                        category TEXT NOT NULL CHECK(category IN ('textbook', 'slides', 'exam_paper', 'examples', 'syllabus', 'notes')),
+                        raw_rel_path TEXT NOT NULL,
+                        preview_rel_path TEXT NOT NULL,
+                        page_count INTEGER NOT NULL DEFAULT 1,
+                        status TEXT NOT NULL DEFAULT 'ready',
+                        preview_error TEXT,
+                        created_at TEXT NOT NULL
+                    )
+                    """
+                )
+                if has_preview_error:
+                    self._conn.execute(
+                        """
+                        INSERT INTO materials_new (
+                            material_id, subject_id, chapter_id, filename, category,
+                            raw_rel_path, preview_rel_path, page_count, status, preview_error, created_at
+                        )
+                        SELECT material_id, subject_id, chapter_id, filename, category,
+                               raw_rel_path, preview_rel_path, page_count, status, preview_error, created_at
+                        FROM materials
+                        """
+                    )
+                else:
+                    self._conn.execute(
+                        """
+                        INSERT INTO materials_new (
+                            material_id, subject_id, chapter_id, filename, category,
+                            raw_rel_path, preview_rel_path, page_count, status, preview_error, created_at
+                        )
+                        SELECT material_id, subject_id, chapter_id, filename, category,
+                               raw_rel_path, preview_rel_path, page_count, status, NULL, created_at
+                        FROM materials
+                        """
+                    )
+                self._conn.execute("DROP TABLE materials")
+                self._conn.execute("ALTER TABLE materials_new RENAME TO materials")
+                self._conn.commit()
+            except Exception:
+                self._conn.rollback()
+                raise
+            finally:
+                self._conn.execute("PRAGMA foreign_keys=ON;")
+        elif "preview_error" not in mat_cols:
+            self._conn.execute("ALTER TABLE materials ADD COLUMN preview_error TEXT")
 
     def resolve_safe_rel_path(self, rel_path: str) -> Path:
         """Resolve a stored relative path and verify it stays strictly inside data_dir."""
@@ -350,6 +419,8 @@ class LocalStore:
         raw_rel_path: str,
         preview_rel_path: str,
         page_count: int,
+        status: str = "ready",
+        preview_error: str | None = None,
     ) -> dict[str, Any]:
         created_at = utc_now_iso()
         with self._lock:
@@ -357,8 +428,8 @@ class LocalStore:
                 """
                 INSERT INTO materials (
                     material_id, subject_id, chapter_id, filename, category,
-                    raw_rel_path, preview_rel_path, page_count, status, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'ready', ?)
+                    raw_rel_path, preview_rel_path, page_count, status, preview_error, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     material_id,
@@ -369,6 +440,8 @@ class LocalStore:
                     raw_rel_path,
                     preview_rel_path,
                     page_count,
+                    status,
+                    preview_error,
                     created_at,
                 ),
             )
@@ -401,6 +474,99 @@ class LocalStore:
             )
             self._conn.commit()
             return self.get_material(material_id)  # type: ignore[return-value]
+
+    def update_material_preview_status(
+        self,
+        material_id: str,
+        *,
+        page_count: int,
+        status: str,
+        preview_error: str | None,
+    ) -> dict[str, Any]:
+        with self._lock:
+            if not self.get_material(material_id):
+                raise AppError(404, "NOT_FOUND", "资料不存在")
+            self._conn.execute(
+                "UPDATE materials SET page_count = ?, status = ?, preview_error = ? WHERE material_id = ?",
+                (page_count, status, preview_error, material_id),
+            )
+            self._conn.commit()
+            return self.get_material(material_id)  # type: ignore[return-value]
+
+    def delete_material(self, material_id: str) -> dict[str, Any]:
+        with self._lock:
+            material = self.get_material(material_id)
+            if not material:
+                raise AppError(404, "NOT_FOUND", "资料不存在")
+
+            chunk_rows = self._conn.execute(
+                "SELECT rowid, chunk_id FROM knowledge_chunks WHERE material_id = ?",
+                (material_id,),
+            ).fetchall()
+            for r in chunk_rows:
+                self._conn.execute("DELETE FROM knowledge_chunks_vec WHERE chunk_rowid = ?", (r["rowid"],))
+                self._conn.execute("DELETE FROM knowledge_chunks_fts WHERE chunk_id = ?", (r["chunk_id"],))
+            self._conn.execute("DELETE FROM knowledge_chunks WHERE material_id = ?", (material_id,))
+
+            q_rows = self._conn.execute(
+                "SELECT question_id, figure_urls_json FROM exam_questions WHERE material_id = ?",
+                (material_id,),
+            ).fetchall()
+            candidate_figures: set[str] = set()
+            for qr in q_rows:
+                try:
+                    figs = json.loads(qr["figure_urls_json"] or "[]")
+                    if isinstance(figs, list):
+                        for rel in figs:
+                            if isinstance(rel, str) and rel.strip():
+                                candidate_figures.add(rel.strip())
+                except json.JSONDecodeError:
+                    pass
+
+            self._conn.execute("DELETE FROM exam_questions WHERE material_id = ?", (material_id,))
+            self._conn.execute("DELETE FROM materials WHERE material_id = ?", (material_id,))
+
+            # Only unlink figure files not still referenced by another remaining question.
+            still_referenced: set[str] = set()
+            if candidate_figures:
+                rem_rows = self._conn.execute("SELECT figure_urls_json FROM exam_questions").fetchall()
+                for rr in rem_rows:
+                    try:
+                        figs = json.loads(rr["figure_urls_json"] or "[]")
+                        if isinstance(figs, list):
+                            for rel in figs:
+                                if isinstance(rel, str):
+                                    still_referenced.add(rel.strip())
+                    except json.JSONDecodeError:
+                        pass
+
+            self._conn.commit()
+
+        files_to_remove: list[str] = []
+        for key in ("raw_rel_path", "preview_rel_path"):
+            rel = material.get(key)
+            if isinstance(rel, str) and rel.strip():
+                files_to_remove.append(rel.strip())
+        for fig_rel in sorted(candidate_figures - still_referenced):
+            files_to_remove.append(fig_rel)
+
+        deleted_files = 0
+        for rel_path in files_to_remove:
+            try:
+                abs_path = self.resolve_safe_rel_path(rel_path)
+                if abs_path.exists() and abs_path.is_file():
+                    abs_path.unlink(missing_ok=True)
+                    deleted_files += 1
+            except Exception:
+                pass
+
+        return {
+            "deleted": True,
+            "material_id": material_id,
+            "deleted_chunks": len(chunk_rows),
+            "deleted_questions": len(q_rows),
+            "deleted_files": deleted_files,
+        }
 
     def insert_chunks(
         self,

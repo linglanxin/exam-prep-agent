@@ -103,7 +103,7 @@ def create_app(
         allow_origins=list(cfg.allowed_origins),
         allow_credentials=False,
         allow_methods=["*"],
-        allow_headers=["X-Local-Token", "Content-Type", "Authorization"],
+        allow_headers=["X-Local-Token", "X-Cloud-Token", "Content-Type", "Authorization"],
     )
     app.include_router(local_router)
     app.include_router(files_router)

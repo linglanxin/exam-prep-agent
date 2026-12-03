@@ -20,3 +20,7 @@ def verify_local_request(request: Request) -> None:
         allowed = {item.rstrip("/") for item in settings.allowed_origins}
         if normalized not in allowed:
             raise AppError(403, "ORIGIN_FORBIDDEN", "请求 Origin 不在本地白名单内", {"origin": origin})
+
+    cloud_token = (request.headers.get("X-Cloud-Token") or "").strip()
+    if cloud_token:
+        settings.cloud_auth_token = cloud_token

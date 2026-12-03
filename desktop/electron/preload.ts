@@ -4,6 +4,7 @@ export interface RuntimeConfig {
   localApiToken: string;
   localAgentUrl: string;
   cloudHelperUrl: string;
+  pdfjsAssetBaseUrl?: string;
 }
 
 export interface DesktopSession {
@@ -22,4 +23,6 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   saveSession: (session: DesktopSession): Promise<{ ok: boolean }> => ipcRenderer.invoke("session:save", session),
   loadCachedSession: (): Promise<DesktopSession | null> => ipcRenderer.invoke("session:load"),
   clearSession: (): Promise<{ ok: boolean }> => ipcRenderer.invoke("session:clear"),
+  openMaterialRawFile: (rawRelPath: string): Promise<{ ok: boolean; error?: string }> =>
+    ipcRenderer.invoke("material:open-raw", rawRelPath),
 });

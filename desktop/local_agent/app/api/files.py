@@ -17,8 +17,9 @@ def stream_material_preview(material_id: str, request: Request) -> FileResponse:
         raise AppError(404, "NOT_FOUND", "课件资料不存在")
 
     pdf_path = store.resolve_safe_rel_path(material["preview_rel_path"])
-    if not pdf_path.exists():
-        raise AppError(404, "NOT_FOUND", "预览 PDF 文件不存在")
+    if material.get("status") == "preview_failed" or not pdf_path.exists() or pdf_path.stat().st_size == 0:
+        msg = material.get("preview_error") or "预览 PDF 尚未生成或转换失败，请点击「重试转预览」"
+        raise AppError(404, "PREVIEW_NOT_READY", msg)
 
     return FileResponse(path=pdf_path, media_type="application/pdf", filename=f"{material_id}.pdf")
 

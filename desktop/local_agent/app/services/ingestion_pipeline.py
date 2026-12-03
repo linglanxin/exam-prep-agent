@@ -16,7 +16,7 @@ from app.services.parser_classifier import chunk_pages, extract_pages_text
 from app.services.question_splitter import QuestionSplitter
 from app.services.url_importer import ResolverFn, download_public_url
 
-SUPPORTED_EXTENSIONS = {".pdf", ".pptx", ".docx", ".png", ".jpg", ".jpeg"}
+SUPPORTED_EXTENSIONS = {".pdf", ".pptx", ".ppt", ".docx", ".doc", ".png", ".jpg", ".jpeg"}
 
 
 class IngestionPipeline:
@@ -53,6 +53,7 @@ class IngestionPipeline:
         chapter_id: str | None,
         category_override: str | None,
         cleanup_dir: Path,
+        cloud_auth_token: str | None = None,
     ) -> None:
         try:
             self.store.update_task(task_id, status="running", progress_pct=10, stage="preparing_file")
@@ -78,6 +79,7 @@ class IngestionPipeline:
                 files=files_to_ingest,
                 chapter_id=chapter_id,
                 category_override=category_override,
+                cloud_auth_token=cloud_auth_token,
             )
             self.store.update_task(
                 task_id,
@@ -107,6 +109,7 @@ class IngestionPipeline:
         url: str,
         chapter_id: str | None,
         cleanup_dir: Path,
+        cloud_auth_token: str | None = None,
     ) -> None:
         try:
             self.store.update_task(task_id, status="running", progress_pct=15, stage="fetching_url")
@@ -124,6 +127,7 @@ class IngestionPipeline:
                 chapter_id=chapter_id,
                 category_override=None,
                 cleanup_dir=cleanup_dir,
+                cloud_auth_token=cloud_auth_token,
             )
         except AppError as exc:
             self.store.update_task(task_id, status="failed", progress_pct=100, stage="failed", error=exc.to_dict())
@@ -146,6 +150,7 @@ class IngestionPipeline:
         files: list[tuple[Path, str]],
         chapter_id: str | None,
         category_override: str | None,
+        cloud_auth_token: str | None = None,
     ) -> list[str]:
         chapters = self.store.list_chapters(subject_id)
         raw_dir = self.store.data_dir / "subjects" / subject_id / "raw"
@@ -165,7 +170,19 @@ class IngestionPipeline:
             shutil.copy2(src_path, raw_abs)
 
             self.store.update_task(task_id, status="running", progress_pct=35, stage="converting_pdf")
-            page_count = self.converter.convert_to_preview_pdf(raw_abs, preview_abs)
+            preview_status = "ready"
+            preview_error: str | None = None
+            try:
+                page_count = self.converter.convert_to_preview_pdf(
+                    raw_abs,
+                    preview_abs,
+                    cloud_auth_token=cloud_auth_token,
+                )
+            except AppError as exc:
+                preview_abs.unlink(missing_ok=True)
+                preview_status = "preview_failed"
+                preview_error = exc.message
+                page_count = 0
 
             self.store.update_task(task_id, status="running", progress_pct=55, stage="parsing_text")
             pages = extract_pages_text(raw_abs, preview_abs, self.llm_router)
@@ -185,12 +202,14 @@ class IngestionPipeline:
                 raw_rel_path=raw_rel,
                 preview_rel_path=preview_rel,
                 page_count=page_count,
+                status=preview_status,
+                preview_error=preview_error,
             )
 
             chunks = chunk_pages(pages)
             if chunks:
                 self.store.update_task(task_id, status="running", progress_pct=82, stage="embedding_chunks")
-                embeddings = self._try_embed([c["content"] for c in chunks])
+                embeddings = self._try_embed([c["content"] for c in chunks], cloud_auth_token=cloud_auth_token)
                 self.store.insert_chunks(
                     subject_id=subject_id,
                     material_id=material_id,
@@ -199,7 +218,7 @@ class IngestionPipeline:
                     embeddings=embeddings,
                 )
 
-            if final_cat == "exam_paper":
+            if final_cat == "exam_paper" and preview_status == "ready" and preview_abs.exists():
                 self.store.update_task(task_id, status="running", progress_pct=92, stage="splitting_questions")
                 self.question_splitter.process_exam_material(
                     subject_id=subject_id,
@@ -216,8 +235,9 @@ class IngestionPipeline:
 
         return material_ids
 
-    def _try_embed(self, texts: list[str]) -> list[list[float]] | None:
-        if self.embedding_client._embed_fn is None and not self.settings.cloud_auth_token:
+    def _try_embed(self, texts: list[str], *, cloud_auth_token: str | None = None) -> list[list[float]] | None:
+        token = (cloud_auth_token or self.settings.cloud_auth_token or "").strip()
+        if self.embedding_client._embed_fn is None and not token:
             # Offline / unauthenticated local fallback: skip remote embeddings while preserving FTS5 index.
             return None
-        return self.embedding_client.embed_texts(texts)
+        return self.embedding_client.embed_texts(texts, cloud_auth_token=cloud_auth_token)

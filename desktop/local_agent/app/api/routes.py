@@ -206,6 +206,7 @@ async def upload_material(
         shutil.rmtree(cleanup_dir, ignore_errors=True)
         raise
 
+    cloud_token = (request.headers.get("X-Cloud-Token") or "").strip() or None
     background_tasks.add_task(
         request.app.state.pipeline.run_file_task,
         task_id=task_id,
@@ -215,6 +216,7 @@ async def upload_material(
         chapter_id=chapter_id,
         category_override=category,
         cleanup_dir=cleanup_dir,
+        cloud_auth_token=cloud_token,
     )
     return JSONResponse(status_code=202, content=task_info)
 
@@ -237,6 +239,7 @@ def import_material_from_url(
     cleanup_dir = store.data_dir / "_tmp" / task_id
     cleanup_dir.mkdir(parents=True, exist_ok=True)
 
+    cloud_token = (request.headers.get("X-Cloud-Token") or "").strip() or None
     background_tasks.add_task(
         request.app.state.pipeline.run_url_task,
         task_id=task_id,
@@ -244,6 +247,7 @@ def import_material_from_url(
         url=safe_url,
         chapter_id=payload.chapter_id,
         cleanup_dir=cleanup_dir,
+        cloud_auth_token=cloud_token,
     )
     return JSONResponse(status_code=202, content=task_info)
 
@@ -269,6 +273,58 @@ def patch_material(material_id: str, payload: UpdateMaterialPayload, request: Re
     if payload.category is not None and payload.category not in VALID_CATEGORIES:
         raise AppError(400, "INVALID_REQUEST", f"非法分类: {payload.category}")
     return request.app.state.store.update_material(material_id, payload.category, payload.chapter_id)
+
+
+@router.delete("/materials/{material_id}")
+def delete_material(material_id: str, request: Request) -> dict[str, Any]:
+    return request.app.state.store.delete_material(material_id)
+
+
+@router.post("/materials/{material_id}/regenerate-preview")
+def regenerate_material_preview(material_id: str, request: Request) -> dict[str, Any]:
+    store = request.app.state.store
+    material = store.get_material(material_id)
+    if not material:
+        raise AppError(404, "NOT_FOUND", "资料不存在")
+
+    raw_abs = store.resolve_safe_rel_path(material["raw_rel_path"])
+    preview_abs = store.resolve_safe_rel_path(material["preview_rel_path"])
+    if not raw_abs.exists():
+        raise AppError(404, "NOT_FOUND", "原件文件不存在，无法重新生成预览 PDF")
+
+    cloud_token = (request.headers.get("X-Cloud-Token") or "").strip() or None
+    try:
+        page_count = request.app.state.converter.convert_to_preview_pdf(
+            raw_abs,
+            preview_abs,
+            cloud_auth_token=cloud_token,
+        )
+    except AppError as exc:
+        preview_abs.unlink(missing_ok=True)
+        store.update_material_preview_status(
+            material_id,
+            page_count=0,
+            status="preview_failed",
+            preview_error=exc.message,
+        )
+        raise
+    except Exception as exc:
+        preview_abs.unlink(missing_ok=True)
+        msg = f"重新生成预览 PDF 失败: {exc}"
+        store.update_material_preview_status(
+            material_id,
+            page_count=0,
+            status="preview_failed",
+            preview_error=msg,
+        )
+        raise AppError(502, "PREVIEW_CONVERT_FAILED", msg) from exc
+
+    return store.update_material_preview_status(
+        material_id,
+        page_count=page_count,
+        status="ready",
+        preview_error=None,
+    )
 
 
 @router.put("/questions/{question_id}/figures")

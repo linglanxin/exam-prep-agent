@@ -143,6 +143,9 @@ async function localRequest<T>(path: string, init: RequestInit = {}): Promise<T>
   const cfg = await getRuntimeConfig();
   const headers = new Headers(init.headers);
   headers.set("X-Local-Token", cfg.localApiToken);
+  if (currentAccessToken && !headers.has("X-Cloud-Token")) {
+    headers.set("X-Cloud-Token", currentAccessToken);
+  }
   if (!(init.body instanceof FormData) && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
   }
@@ -152,11 +155,29 @@ async function localRequest<T>(path: string, init: RequestInit = {}): Promise<T>
 
 export async function fetchLocalBinary(path: string): Promise<ArrayBuffer> {
   const cfg = await getRuntimeConfig();
-  const resp = await fetch(`${cfg.localAgentUrl}${path}`, {
-    headers: { "X-Local-Token": cfg.localApiToken },
-  });
+  const headers: Record<string, string> = { "X-Local-Token": cfg.localApiToken };
+  if (currentAccessToken) {
+    headers["X-Cloud-Token"] = currentAccessToken;
+  }
+  const resp = await fetch(`${cfg.localAgentUrl}${path}`, { headers });
   if (!resp.ok) {
-    throw new ApiClientError(resp.status, { error_code: "FILE_FETCH_FAILED", message: "读取本地受控文件失败" });
+    let payload: ApiErrorPayload = { error_code: "FILE_FETCH_FAILED", message: "读取本地受控文件失败" };
+    try {
+      const text = await resp.text();
+      if (text) {
+        const parsed = JSON.parse(text) as Partial<ApiErrorPayload>;
+        if (parsed && typeof parsed === "object" && (parsed.message || parsed.error_code)) {
+          payload = {
+            error_code: parsed.error_code || "FILE_FETCH_FAILED",
+            message: parsed.message || "读取本地受控文件失败",
+            detail: parsed.detail,
+          };
+        }
+      }
+    } catch {
+      // keep default payload
+    }
+    throw new ApiClientError(resp.status, payload);
   }
   return resp.arrayBuffer();
 }
@@ -294,6 +315,20 @@ export const api = {
     localRequest<MaterialItem>(`/local/materials/${materialId}`, {
       method: "PATCH",
       body: JSON.stringify(payload),
+    }),
+  deleteMaterial: (materialId: string) =>
+    localRequest<{
+      deleted: boolean;
+      material_id: string;
+      deleted_chunks: number;
+      deleted_questions: number;
+      deleted_files: number;
+    }>(`/local/materials/${materialId}`, {
+      method: "DELETE",
+    }),
+  regenerateMaterialPreview: (materialId: string) =>
+    localRequest<MaterialItem>(`/local/materials/${materialId}/regenerate-preview`, {
+      method: "POST",
     }),
   chat: (
     subjectId: string,

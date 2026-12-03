@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, Menu, safeStorage, session } from "electron";
+import { app, BrowserWindow, ipcMain, Menu, protocol, safeStorage, session, shell } from "electron";
 import { ChildProcess, spawn } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -12,6 +12,20 @@ const OFFLINE_CACHE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
 
 // Generate random 32-byte token per Electron launch for X-Local-Token protection.
 const LOCAL_API_TOKEN = crypto.randomBytes(32).toString("hex");
+
+// Register privileged custom protocol for serving bundled PDF.js worker, CMaps, and standard fonts under file://.
+protocol.registerSchemesAsPrivileged([
+  {
+    scheme: "pdfjs-asset",
+    privileges: {
+      standard: true,
+      secure: true,
+      supportFetchAPI: true,
+      corsEnabled: true,
+      bypassCSP: true,
+    },
+  },
+]);
 
 interface CachedSession {
   accessToken: string;
@@ -130,20 +144,26 @@ function clearSessionCache(): void {
   }
 }
 
+function getLocalAgentDataDir(): string {
+  return path.join(app.getPath("userData"), "local_agent_data");
+}
+
 function startLocalAgentSidecar(): void {
-  const dataDir = path.join(app.getPath("userData"), "local_agent_data");
+  const dataDir = getLocalAgentDataDir();
   fs.mkdirSync(dataDir, { recursive: true });
 
   const logPath = getSidecarLogPath();
   fs.mkdirSync(path.dirname(logPath), { recursive: true });
   appendSidecarLog(`Starting local_agent sidecar (packaged=${app.isPackaged}, port=${LOCAL_AGENT_PORT})`);
 
+  const cachedSession = loadSessionCache();
   const env = {
     ...process.env,
     LOCAL_API_TOKEN,
     LOCAL_AGENT_PORT,
     LOCAL_AGENT_DATA_DIR: dataDir,
     CLOUD_HELPER_URL,
+    CLOUD_AUTH_TOKEN: cachedSession?.accessToken || process.env.CLOUD_AUTH_TOKEN || "",
   };
 
   const localAgentDir = app.isPackaged
@@ -246,9 +266,45 @@ function configureFileOriginCorsBridge(): void {
   session.defaultSession.webRequest.onHeadersReceived({ urls: allowedTargets }, (details, callback) => {
     const headers: Record<string, string[]> = { ...(details.responseHeaders || {}) };
     headers["Access-Control-Allow-Origin"] = ["*"];
-    headers["Access-Control-Allow-Headers"] = ["Authorization, Content-Type, X-Local-Token"];
+    headers["Access-Control-Allow-Headers"] = ["Authorization, Content-Type, X-Local-Token, X-Cloud-Token"];
     headers["Access-Control-Allow-Methods"] = ["GET, POST, PUT, PATCH, DELETE, OPTIONS"];
     callback({ responseHeaders: headers });
+  });
+}
+
+function registerPdfjsAssetProtocol(): void {
+  const pdfjsRoot = path.resolve(app.getAppPath(), "renderer", "dist", "pdfjs");
+  protocol.handle("pdfjs-asset", (request) => {
+    try {
+      const parsed = new URL(request.url);
+      const rel = decodeURIComponent(parsed.pathname).replace(/^\/+/, "");
+      if (!rel || rel.includes("..")) {
+        return new Response("Forbidden", { status: 403 });
+      }
+      const target = path.resolve(pdfjsRoot, rel);
+      if (target !== pdfjsRoot && !target.startsWith(pdfjsRoot + path.sep)) {
+        return new Response("Forbidden", { status: 403 });
+      }
+      if (!fs.existsSync(target)) {
+        return new Response("Not Found", { status: 404 });
+      }
+      const data = fs.readFileSync(target);
+      const ext = path.extname(target).toLowerCase();
+      const mime =
+        ext === ".mjs" || ext === ".js"
+          ? "application/javascript; charset=utf-8"
+          : "application/octet-stream";
+      return new Response(new Uint8Array(data), {
+        status: 200,
+        headers: {
+          "Content-Type": mime,
+          "Access-Control-Allow-Origin": "*",
+          "Cache-Control": "public, max-age=31536000, immutable",
+        },
+      });
+    } catch {
+      return new Response("Not Found", { status: 404 });
+    }
   });
 }
 
@@ -304,7 +360,28 @@ ipcMain.handle("runtime:get-config", () => ({
   localApiToken: LOCAL_API_TOKEN,
   localAgentUrl: LOCAL_AGENT_URL,
   cloudHelperUrl: CLOUD_HELPER_URL,
+  pdfjsAssetBaseUrl: process.env.VITE_DEV_SERVER_URL ? "/pdfjs" : "pdfjs-asset://local",
 }));
+
+ipcMain.handle("material:open-raw", async (_event, rawRelPath: string) => {
+  if (typeof rawRelPath !== "string" || !rawRelPath.trim()) {
+    return { ok: false, error: "原件相对路径为空" };
+  }
+  const normalized = rawRelPath.trim();
+  if (path.isAbsolute(normalized) || normalized.includes("..")) {
+    return { ok: false, error: "拒绝访问非法路径" };
+  }
+  const dataRoot = path.resolve(getLocalAgentDataDir());
+  const target = path.resolve(dataRoot, normalized);
+  if (target !== dataRoot && !target.startsWith(dataRoot + path.sep)) {
+    return { ok: false, error: "路径越界访问被拒绝" };
+  }
+  if (!fs.existsSync(target)) {
+    return { ok: false, error: "本机原件文件不存在或已被移除" };
+  }
+  const errMsg = await shell.openPath(target);
+  return { ok: errMsg === "", error: errMsg || undefined };
+});
 
 ipcMain.handle("session:save", (_event, session: Omit<CachedSession, "cachedAt">) => {
   saveSessionCache(session);
@@ -319,6 +396,7 @@ ipcMain.handle("session:clear", () => {
 });
 
 void app.whenReady().then(async () => {
+  registerPdfjsAssetProtocol();
   configureFileOriginCorsBridge();
   startLocalAgentSidecar();
   await waitForLocalAgentReady(15000);

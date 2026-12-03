@@ -79,6 +79,9 @@ declare module "node:path" {
     join(...paths: string[]): string;
     resolve(...paths: string[]): string;
     dirname(p: string): string;
+    extname(p: string): string;
+    isAbsolute(p: string): boolean;
+    sep: string;
   };
   export default path;
 }
@@ -135,5 +138,25 @@ declare module "electron" {
     isEncryptionAvailable(): boolean;
     encryptString(plainText: string): Buffer;
     decryptString(encrypted: Buffer): string;
+  };
+  export const protocol: {
+    registerSchemesAsPrivileged(
+      customSchemes: Array<{
+        scheme: string;
+        privileges?: {
+          standard?: boolean;
+          secure?: boolean;
+          bypassCSP?: boolean;
+          allowServiceWorkers?: boolean;
+          supportFetchAPI?: boolean;
+          corsEnabled?: boolean;
+          stream?: boolean;
+        };
+      }>
+    ): void;
+    handle(scheme: string, handler: (request: { url: string }) => Response | Promise<Response>): void;
+  };
+  export const shell: {
+    openPath(fullPath: string): Promise<string>;
   };
 }
