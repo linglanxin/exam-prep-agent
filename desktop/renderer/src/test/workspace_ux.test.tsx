@@ -381,4 +381,77 @@ describe("Workspace UX fixes: Category Tree, Batch Upload, Double-Click Preview 
     await waitFor(() => expect(screen.queryByTestId("material-item-mat_a")).not.toBeInTheDocument());
     expect(screen.queryByTestId("pdf-preview-pane")).not.toBeInTheDocument();
   });
+
+  it("5. Dragging left/right dividers resizes the 3 panes with clamping, localStorage persistence, and double-click reset", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.endsWith("/local/subjects/sub_ds/materials")) {
+          return jsonResponse({ materials: [] });
+        }
+        return jsonResponse({}, 404);
+      })
+    );
+
+    render(<Workspace subject={subject} offlineMode={false} llmSettings={llmSettings} />);
+
+    const container = await screen.findByTestId("workspace-three-pane");
+    vi.spyOn(container, "getBoundingClientRect").mockReturnValue({
+      width: 1000,
+      height: 800,
+      top: 0,
+      left: 0,
+      right: 1000,
+      bottom: 800,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    });
+
+    const leftPane = screen.getByTestId("workspace-pane-left");
+    const middlePane = screen.getByTestId("workspace-pane-middle");
+    const rightPane = screen.getByTestId("workspace-pane-right");
+    const leftHandle = screen.getByTestId("resize-handle-left");
+    const rightHandle = screen.getByTestId("resize-handle-right");
+
+    // Default 20% / 40% / 40%
+    expect(leftPane).toHaveStyle({ width: "20%" });
+    expect(middlePane).toHaveStyle({ width: "40%" });
+    expect(rightPane).toHaveStyle({ width: "40%" });
+
+    // Drag left divider right by +100px (+10% of 1000px): left 20%->30%, middle 40%->30%, right stays 40%
+    fireEvent.mouseDown(leftHandle, { clientX: 200 });
+    fireEvent.mouseMove(window, { clientX: 300 });
+    fireEvent.mouseUp(window);
+
+    expect(leftPane).toHaveStyle({ width: "30%" });
+    expect(middlePane).toHaveStyle({ width: "30%" });
+    expect(rightPane).toHaveStyle({ width: "40%" });
+
+    // Drag right divider right by +80px (+8%): left stays 30%, middle 30%->38%, right 40%->32%
+    fireEvent.mouseDown(rightHandle, { clientX: 600 });
+    fireEvent.mouseMove(window, { clientX: 680 });
+    fireEvent.mouseUp(window);
+
+    expect(leftPane).toHaveStyle({ width: "30%" });
+    expect(middlePane).toHaveStyle({ width: "38%" });
+    expect(rightPane).toHaveStyle({ width: "32%" });
+
+    // Verify widths persisted in localStorage
+    const saved = JSON.parse(localStorage.getItem("exam_prep_workspace_pane_widths_v1") || "{}");
+    expect(saved).toEqual({ leftPct: 30, middlePct: 38 });
+
+    // Clamping: extreme drag left on left divider must not collapse left pane below 200px (20%)
+    fireEvent.mouseDown(leftHandle, { clientX: 300 });
+    fireEvent.mouseMove(window, { clientX: -500 });
+    fireEvent.mouseUp(window);
+    expect(leftPane).toHaveStyle({ width: "20%" });
+
+    // Double-click either divider resets to 20% / 40% / 40%
+    fireEvent.doubleClick(rightHandle);
+    expect(leftPane).toHaveStyle({ width: "20%" });
+    expect(middlePane).toHaveStyle({ width: "40%" });
+    expect(rightPane).toHaveStyle({ width: "40%" });
+  });
 });

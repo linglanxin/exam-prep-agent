@@ -525,6 +525,7 @@ func TestGate1_PDFConvertCleanupTimeoutFailureAndQuota(t *testing.T) {
 
 	timeoutCfg := env.cfg
 	timeoutCfg.PDFTimeout = 150 * time.Millisecond
+	timeoutCfg.DailyPDFQuota = 5
 	timeoutHandler := converter.NewPDFHandler(timeoutConn, timeoutCfg)
 	timeoutHandler.TempRoot = timeoutTemp
 	timeoutHandler.RunConvert = func(ctx context.Context, _ string, _ string, outDir string) (string, error) {

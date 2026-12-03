@@ -14,7 +14,7 @@ import {
   Trash2,
   Wand2,
 } from "lucide-react";
-import { ClipboardEvent, DragEvent, FormEvent, useEffect, useMemo, useRef, useState } from "react";
+import { ClipboardEvent, DragEvent, FormEvent, MouseEvent as ReactMouseEvent, useEffect, useMemo, useRef, useState } from "react";
 import { MarkdownMath } from "@/components/MarkdownMath";
 import {
   MaterialContextMenu,
@@ -70,6 +70,51 @@ const zhNaturalCollator = new Intl.Collator("zh-CN", {
   sensitivity: "base",
 });
 
+const PANE_WIDTHS_STORAGE_KEY = "exam_prep_workspace_pane_widths_v1";
+const DEFAULT_LEFT_PCT = 20;
+const DEFAULT_MIDDLE_PCT = 40;
+const MIN_LEFT_PX = 200;
+const MIN_MIDDLE_PX = 280;
+const MIN_RIGHT_PX = 280;
+
+interface PaneWidths {
+  leftPct: number;
+  middlePct: number;
+}
+
+function clampNum(value: number, min: number, max: number): number {
+  if (max < min) return min;
+  return Math.min(max, Math.max(min, value));
+}
+
+function roundPct(value: number): number {
+  return Math.round(value * 100) / 100;
+}
+
+function loadSavedPaneWidths(): PaneWidths {
+  try {
+    const raw = localStorage.getItem(PANE_WIDTHS_STORAGE_KEY);
+    if (!raw) return { leftPct: DEFAULT_LEFT_PCT, middlePct: DEFAULT_MIDDLE_PCT };
+    const parsed = JSON.parse(raw) as Partial<PaneWidths>;
+    if (
+      typeof parsed?.leftPct === "number" &&
+      typeof parsed?.middlePct === "number" &&
+      Number.isFinite(parsed.leftPct) &&
+      Number.isFinite(parsed.middlePct)
+    ) {
+      const leftPct = clampNum(parsed.leftPct, 12, 45);
+      const middlePct = clampNum(parsed.middlePct, 20, 100 - leftPct - 18);
+      const rightPct = 100 - leftPct - middlePct;
+      if (rightPct >= 18) {
+        return { leftPct: roundPct(leftPct), middlePct: roundPct(middlePct) };
+      }
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return { leftPct: DEFAULT_LEFT_PCT, middlePct: DEFAULT_MIDDLE_PCT };
+}
+
 const BADGE_META: Record<ChatBadge, { label: string; style: string }> = {
   local_slides: { label: "本校课件", style: "bg-emerald-50 text-emerald-700 ring-emerald-200" },
   web_verified_supplement: { label: "联网核实补充", style: "bg-amber-50 text-amber-800 ring-amber-200" },
@@ -100,10 +145,28 @@ export function Workspace({ subject, offlineMode, llmSettings }: WorkspaceProps)
   const [sending, setSending] = useState(false);
   const [packPreview, setPackPreview] = useState<string | null>(null);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
+  const [paneWidths, setPaneWidths] = useState<PaneWidths>(loadSavedPaneWidths);
+  const [activeDivider, setActiveDivider] = useState<"left" | "right" | null>(null);
 
+  const workbenchRef = useRef<HTMLDivElement | null>(null);
+  const resizeCleanupRef = useRef<(() => void) | null>(null);
   const uploadQueueRef = useRef<File[]>([]);
   const uploadWorkerRunningRef = useRef<boolean>(false);
   const activeMaterialIdRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(PANE_WIDTHS_STORAGE_KEY, JSON.stringify(paneWidths));
+    } catch {
+      // ignore storage errors
+    }
+  }, [paneWidths]);
+
+  useEffect(() => {
+    return () => {
+      resizeCleanupRef.current?.();
+    };
+  }, []);
 
   useEffect(() => {
     activeMaterialIdRef.current = activeMaterial?.material_id ?? null;
@@ -487,11 +550,100 @@ export function Workspace({ subject, offlineMode, llmSettings }: WorkspaceProps)
   }
 
   const canOnlineChat = !offlineMode && (llmSettings?.has_api_key ?? true);
+  const rightPct = roundPct(Math.max(15, 100 - paneWidths.leftPct - paneWidths.middlePct));
+
+  function getMinPercentages() {
+    const containerWidth = workbenchRef.current?.getBoundingClientRect().width || 1200;
+    const effectiveWidth = Math.max(containerWidth, 640);
+    return {
+      containerWidth: effectiveWidth,
+      minLeftPct: Math.min(25, (MIN_LEFT_PX / effectiveWidth) * 100),
+      minMiddlePct: Math.min(35, (MIN_MIDDLE_PX / effectiveWidth) * 100),
+      minRightPct: Math.min(35, (MIN_RIGHT_PX / effectiveWidth) * 100),
+    };
+  }
+
+  function resetPaneWidths() {
+    setPaneWidths({ leftPct: DEFAULT_LEFT_PCT, middlePct: DEFAULT_MIDDLE_PCT });
+  }
+
+  function startPaneResize(divider: "left" | "right", e: ReactMouseEvent<HTMLDivElement>) {
+    e.preventDefault();
+    resizeCleanupRef.current?.();
+
+    const startX = e.clientX;
+    const startLeft = paneWidths.leftPct;
+    const startMiddle = paneWidths.middlePct;
+    const fixedRight = 100 - startLeft - startMiddle;
+    const { containerWidth, minLeftPct, minMiddlePct, minRightPct } = getMinPercentages();
+
+    setActiveDivider(divider);
+    const prevCursor = document.body.style.cursor;
+    const prevUserSelect = document.body.style.userSelect;
+    document.body.style.cursor = "col-resize";
+    document.body.style.userSelect = "none";
+
+    const handleMouseMove = (ev: MouseEvent) => {
+      const deltaPct = ((ev.clientX - startX) / containerWidth) * 100;
+      if (divider === "left") {
+        const nextLeft = clampNum(startLeft + deltaPct, minLeftPct, 100 - fixedRight - minMiddlePct);
+        const nextMiddle = 100 - fixedRight - nextLeft;
+        setPaneWidths({ leftPct: roundPct(nextLeft), middlePct: roundPct(nextMiddle) });
+      } else {
+        const nextMiddle = clampNum(startMiddle + deltaPct, minMiddlePct, 100 - startLeft - minRightPct);
+        setPaneWidths({ leftPct: roundPct(startLeft), middlePct: roundPct(nextMiddle) });
+      }
+    };
+
+    const cleanup = () => {
+      window.removeEventListener("mousemove", handleMouseMove);
+      window.removeEventListener("mouseup", cleanup);
+      document.body.style.cursor = prevCursor;
+      document.body.style.userSelect = prevUserSelect;
+      setActiveDivider(null);
+      resizeCleanupRef.current = null;
+    };
+
+    resizeCleanupRef.current = cleanup;
+    window.addEventListener("mousemove", handleMouseMove);
+    window.addEventListener("mouseup", cleanup);
+  }
+
+  function handleDividerKeyDown(divider: "left" | "right", e: React.KeyboardEvent<HTMLDivElement>) {
+    if (e.key === "Home") {
+      e.preventDefault();
+      resetPaneWidths();
+      return;
+    }
+    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") {
+      return;
+    }
+    e.preventDefault();
+    const step = e.key === "ArrowRight" ? 2 : -2;
+    const { minLeftPct, minMiddlePct, minRightPct } = getMinPercentages();
+    setPaneWidths((prev) => {
+      const fixedRight = 100 - prev.leftPct - prev.middlePct;
+      if (divider === "left") {
+        const nextLeft = clampNum(prev.leftPct + step, minLeftPct, 100 - fixedRight - minMiddlePct);
+        return { leftPct: roundPct(nextLeft), middlePct: roundPct(100 - fixedRight - nextLeft) };
+      }
+      const nextMiddle = clampNum(prev.middlePct + step, minMiddlePct, 100 - prev.leftPct - minRightPct);
+      return { leftPct: roundPct(prev.leftPct), middlePct: roundPct(nextMiddle) };
+    });
+  }
 
   return (
-    <div className="flex h-[calc(100vh-52px)] min-h-0 w-full overflow-hidden">
-      {/* Left Column (20%): Materials, Async Batch Upload, Collapsible Category Tree & Chapters */}
-      <aside className="flex w-1/5 min-w-[250px] flex-col border-r border-slate-200 bg-white">
+    <div
+      ref={workbenchRef}
+      data-testid="workspace-three-pane"
+      className="flex h-[calc(100vh-52px)] min-h-0 w-full overflow-hidden"
+    >
+      {/* Left Column: Materials, Async Batch Upload, Collapsible Category Tree & Chapters */}
+      <aside
+        data-testid="workspace-pane-left"
+        style={{ width: `${paneWidths.leftPct}%` }}
+        className="flex min-w-0 shrink-0 flex-col bg-white"
+      >
         <div className="border-b border-slate-200 p-3">
           <p className="truncate text-sm font-bold text-slate-900">{subject.name}</p>
           <p className="text-[11px] text-slate-500">本地资料库与章节目录</p>
@@ -722,8 +874,32 @@ export function Workspace({ subject, offlineMode, llmSettings }: WorkspaceProps)
         </div>
       </aside>
 
-      {/* Middle Column (40%): PDF Preview */}
-      <section className="w-2/5 min-w-0 border-r border-slate-200">
+      {/* Left/Middle Resizable Divider */}
+      <div
+        role="separator"
+        tabIndex={0}
+        aria-orientation="vertical"
+        aria-label="调整左栏与中栏宽度"
+        title="左右拖拽调整宽度，双击恢复默认比例"
+        data-testid="resize-handle-left"
+        onMouseDown={(e) => startPaneResize("left", e)}
+        onDoubleClick={resetPaneWidths}
+        onKeyDown={(e) => handleDividerKeyDown("left", e)}
+        className="group relative flex w-1.5 shrink-0 cursor-col-resize items-center justify-center bg-slate-100 transition-colors hover:bg-indigo-100 focus:bg-indigo-100 focus:outline-none"
+      >
+        <div
+          className={`h-full w-px transition-colors ${
+            activeDivider === "left" ? "w-0.5 bg-indigo-500" : "bg-slate-200 group-hover:bg-indigo-400"
+          }`}
+        />
+      </div>
+
+      {/* Middle Column: PDF Preview */}
+      <section
+        data-testid="workspace-pane-middle"
+        style={{ width: `${paneWidths.middlePct}%` }}
+        className="min-w-0 shrink-0"
+      >
         <PdfPreviewPane
           material={activeMaterial}
           targetPage={previewPage}
@@ -735,8 +911,32 @@ export function Workspace({ subject, offlineMode, llmSettings }: WorkspaceProps)
         />
       </section>
 
-      {/* Right Column (40%): Tutor Chat + Mode B Prompt Pack */}
-      <section className="flex w-2/5 min-w-0 flex-col bg-white">
+      {/* Middle/Right Resizable Divider */}
+      <div
+        role="separator"
+        tabIndex={0}
+        aria-orientation="vertical"
+        aria-label="调整中栏与右栏宽度"
+        title="左右拖拽调整宽度，双击恢复默认比例"
+        data-testid="resize-handle-right"
+        onMouseDown={(e) => startPaneResize("right", e)}
+        onDoubleClick={resetPaneWidths}
+        onKeyDown={(e) => handleDividerKeyDown("right", e)}
+        className="group relative flex w-1.5 shrink-0 cursor-col-resize items-center justify-center bg-slate-100 transition-colors hover:bg-indigo-100 focus:bg-indigo-100 focus:outline-none"
+      >
+        <div
+          className={`h-full w-px transition-colors ${
+            activeDivider === "right" ? "w-0.5 bg-indigo-500" : "bg-slate-200 group-hover:bg-indigo-400"
+          }`}
+        />
+      </div>
+
+      {/* Right Column: Tutor Chat + Mode B Prompt Pack */}
+      <section
+        data-testid="workspace-pane-right"
+        style={{ width: `${rightPct}%` }}
+        className="flex min-w-0 flex-1 flex-col bg-white"
+      >
         <div className="flex items-center justify-between border-b border-slate-200 px-4 py-2.5">
           <div className="flex items-center gap-1 rounded-lg bg-slate-100 p-1 text-xs font-medium">
             <button

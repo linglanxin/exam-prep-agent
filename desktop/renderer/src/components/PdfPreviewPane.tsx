@@ -76,18 +76,25 @@ export function PdfPreviewPane({
     const el = containerRef.current;
     if (!el) return;
 
-    const updateWidth = () => {
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const applyWidth = () => {
       const w = el.clientWidth;
       if (w > 0) setContainerWidth(w);
     };
-    updateWidth();
+    applyWidth();
 
     if (typeof ResizeObserver === "undefined") {
       return;
     }
-    const observer = new ResizeObserver(() => updateWidth());
+    const observer = new ResizeObserver(() => {
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(applyWidth, 60);
+    });
     observer.observe(el);
-    return () => observer.disconnect();
+    return () => {
+      if (timer) clearTimeout(timer);
+      observer.disconnect();
+    };
   }, [materialId]);
 
   useEffect(() => {
