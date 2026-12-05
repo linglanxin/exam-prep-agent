@@ -31,3 +31,6 @@ desktop/local_agent/data/
 # OS artifacts
 .DS_Store
 Thumbs.db
+
+# Local unpacked desktop test dir
+/ExamPrepAgent/

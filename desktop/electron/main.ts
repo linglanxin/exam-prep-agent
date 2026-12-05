@@ -7,6 +7,7 @@ import path from "node:path";
 
 const LOCAL_AGENT_PORT = process.env.LOCAL_AGENT_PORT || "18765";
 const LOCAL_AGENT_URL = `http://127.0.0.1:${LOCAL_AGENT_PORT}`;
+// Default points to localhost; set CLOUD_HELPER_URL=http://<YOUR_SERVER_IP>:18090 for your remote server.
 const CLOUD_HELPER_URL = (process.env.CLOUD_HELPER_URL || "http://127.0.0.1:18090").replace(/\/+$/, "");
 const OFFLINE_CACHE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
 

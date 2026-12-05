@@ -65,4 +65,4 @@ npm install
 npm run dist:win
 ```
 
-生成的安装包位于 `desktop/release/ExamPrepAgent-Setup-1.0.0-x64.exe`。默认指向云端服务 `http://<YOUR_SERVER_IP>:18090`（如需指向其他服务器，可在启动前设置环境变量 `CLOUD_HELPER_URL`）。
+生成的安装包位于 `desktop/release/ExamPrepAgent-Setup-1.0.0-x64.exe`。开发环境下默认指向本地 `http://127.0.0.1:18090`；如需指向自建云服务器，请在启动或打包前设置环境变量 `CLOUD_HELPER_URL=http://<YOUR_SERVER_IP>:18090`（前端开发模式可通过 `VITE_CLOUD_HELPER_URL` 指定）。
