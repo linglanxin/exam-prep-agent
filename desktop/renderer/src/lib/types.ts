@@ -138,10 +138,20 @@ export interface QuizQuestion {
   stem_md: string;
   options: string[];
   figure_urls: string[];
+  knowledge_tags?: string[];
+  answer_source?: "uploaded" | "ai_generated" | null;
   has_cached_answer: boolean;
   reference_answer_md: string | null;
   last_feedback_md: string | null;
   mastery_level: "unattempted" | "wrong" | "partial" | "mastered";
+}
+
+export interface QuizExplainResponse {
+  question_id: string;
+  reference_answer_md: string;
+  answer_source: "uploaded" | "ai_generated";
+  knowledge_tags: string[];
+  sources: CitationSource[];
 }
 
 export interface QuizSubmitResponse {

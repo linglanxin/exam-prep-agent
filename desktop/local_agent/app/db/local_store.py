@@ -132,6 +132,8 @@ class LocalStore:
                     stem_md TEXT NOT NULL,
                     options_json TEXT NOT NULL DEFAULT '[]',
                     figure_urls_json TEXT NOT NULL DEFAULT '[]',
+                    tags_json TEXT NOT NULL DEFAULT '[]',
+                    answer_source TEXT,
                     reference_answer_md TEXT,
                     last_feedback_md TEXT,
                     last_user_answer TEXT,
@@ -158,6 +160,10 @@ class LocalStore:
             cols = {r["name"] for r in self._conn.execute("PRAGMA table_info(exam_questions)").fetchall()}
             if "last_user_answer" not in cols:
                 self._conn.execute("ALTER TABLE exam_questions ADD COLUMN last_user_answer TEXT")
+            if "tags_json" not in cols:
+                self._conn.execute("ALTER TABLE exam_questions ADD COLUMN tags_json TEXT NOT NULL DEFAULT '[]'")
+            if "answer_source" not in cols:
+                self._conn.execute("ALTER TABLE exam_questions ADD COLUMN answer_source TEXT")
             self._migrate_materials_schema_if_needed()
             self._conn.commit()
 
@@ -733,15 +739,18 @@ class LocalStore:
         options: list[str] | None = None,
         figure_rel_paths: list[str] | None = None,
         reference_answer_md: str | None = None,
+        tags: list[str] | None = None,
+        answer_source: str | None = None,
     ) -> dict[str, Any]:
         created_at = utc_now_iso()
+        resolved_source = answer_source if answer_source is not None else ("uploaded" if reference_answer_md else None)
         with self._lock:
             self._conn.execute(
                 """
                 INSERT INTO exam_questions (
                     question_id, subject_id, material_id, chapter_id, question_type,
-                    stem_md, options_json, figure_urls_json, reference_answer_md, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    stem_md, options_json, figure_urls_json, tags_json, answer_source, reference_answer_md, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     question_id,
@@ -752,6 +761,8 @@ class LocalStore:
                     stem_md,
                     json.dumps(options or [], ensure_ascii=False),
                     json.dumps(figure_rel_paths or [], ensure_ascii=False),
+                    json.dumps(tags or [], ensure_ascii=False),
+                    resolved_source,
                     reference_answer_md,
                     created_at,
                 ),
@@ -820,3 +831,85 @@ class LocalStore:
             )
             self._conn.commit()
             return self.get_exam_question(question_id)  # type: ignore[return-value]
+
+    def save_question_explanation(
+        self,
+        question_id: str,
+        *,
+        reference_answer_md: str,
+        answer_source: str,
+        tags: list[str] | None = None,
+    ) -> dict[str, Any]:
+        with self._lock:
+            current = self.get_exam_question(question_id)
+            if not current:
+                raise AppError(404, "NOT_FOUND", "题目不存在")
+            next_tags_json = (
+                json.dumps(tags, ensure_ascii=False)
+                if tags is not None
+                else (current.get("tags_json") or "[]")
+            )
+            self._conn.execute(
+                """
+                UPDATE exam_questions
+                SET reference_answer_md = ?, answer_source = ?, tags_json = ?
+                WHERE question_id = ?
+                """,
+                (reference_answer_md, answer_source, next_tags_json, question_id),
+            )
+            self._conn.commit()
+            return self.get_exam_question(question_id)  # type: ignore[return-value]
+
+    def update_question_mastery(self, question_id: str, mastery_level: str) -> dict[str, Any]:
+        if mastery_level not in ("unattempted", "wrong", "partial", "mastered"):
+            raise AppError(422, "VALIDATION_ERROR", f"非法掌握状态: {mastery_level}")
+        with self._lock:
+            if not self.get_exam_question(question_id):
+                raise AppError(404, "NOT_FOUND", "题目不存在")
+            self._conn.execute(
+                "UPDATE exam_questions SET mastery_level = ? WHERE question_id = ?",
+                (mastery_level, question_id),
+            )
+            self._conn.commit()
+            return self.get_exam_question(question_id)  # type: ignore[return-value]
+
+    def delete_exam_question(self, question_id: str) -> dict[str, Any]:
+        with self._lock:
+            question = self.get_exam_question(question_id)
+            if not question:
+                raise AppError(404, "NOT_FOUND", "题目不存在")
+            candidate_figures: set[str] = set()
+            try:
+                figs = json.loads(question.get("figure_urls_json") or "[]")
+                if isinstance(figs, list):
+                    for rel in figs:
+                        if isinstance(rel, str) and rel.strip():
+                            candidate_figures.add(rel.strip())
+            except json.JSONDecodeError:
+                pass
+
+            self._conn.execute("DELETE FROM exam_questions WHERE question_id = ?", (question_id,))
+
+            still_referenced: set[str] = set()
+            if candidate_figures:
+                rem_rows = self._conn.execute("SELECT figure_urls_json FROM exam_questions").fetchall()
+                for rr in rem_rows:
+                    try:
+                        figs = json.loads(rr["figure_urls_json"] or "[]")
+                        if isinstance(figs, list):
+                            for rel in figs:
+                                if isinstance(rel, str):
+                                    still_referenced.add(rel.strip())
+                    except json.JSONDecodeError:
+                        pass
+            self._conn.commit()
+
+        for rel_path in sorted(candidate_figures - still_referenced):
+            try:
+                abs_path = self.resolve_safe_rel_path(rel_path)
+                if abs_path.exists() and abs_path.is_file():
+                    abs_path.unlink(missing_ok=True)
+            except Exception:
+                pass
+
+        return {"deleted": True, "question_id": question_id}

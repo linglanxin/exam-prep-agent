@@ -27,8 +27,25 @@ body,
 }
 
 .markdown-body code {
-  background: #f1f5f9;
+  background: rgba(148, 163, 184, 0.2);
+  color: inherit;
   padding: 0.1rem 0.35rem;
   border-radius: 0.25rem;
   font-size: 0.85em;
+}
+
+.markdown-body pre {
+  overflow-x: auto;
+  padding: 0.6rem 0.75rem;
+  border-radius: 0.5rem;
+  background: rgba(148, 163, 184, 0.14);
+}
+
+.markdown-body .katex {
+  color: inherit;
+}
+
+.markdown-inline p {
+  display: inline;
+  margin: 0;
 }

@@ -10,7 +10,7 @@ import {
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
-import { KeyboardEvent, useCallback, useEffect, useRef, useState } from "react";
+import { KeyboardEvent, MouseEvent as ReactMouseEvent, useCallback, useEffect, useRef, useState } from "react";
 import { fetchLocalBinary, getRuntimeConfig } from "@/lib/api";
 import type { MaterialItem } from "@/lib/types";
 
@@ -84,6 +84,7 @@ export function PdfPreviewPane({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const jumpInputRef = useRef<HTMLInputElement | null>(null);
   const lastWheelFlipAtRef = useRef<number>(0);
+  const panCleanupRef = useRef<(() => void) | null>(null);
 
   const [containerSize, setContainerSize] = useState<{ width: number; height: number }>({
     width: 640,
@@ -95,6 +96,7 @@ export function PdfPreviewPane({
   const [loadedBytes, setLoadedBytes] = useState<Uint8Array | null>(null);
   const [pdfDoc, setPdfDoc] = useState<import("pdfjs-dist").PDFDocumentProxy | null>(null);
   const [zoom, setZoom] = useState<number>(1.0);
+  const [isPanning, setIsPanning] = useState<boolean>(false);
   const [viewMode, setViewMode] = useState<ViewerMode>(() =>
     isPresentationFilename(material?.filename) ? "slide" : "document"
   );
@@ -110,7 +112,22 @@ export function PdfPreviewPane({
     setViewMode(isPresentationFilename(materialFilename) ? "slide" : "document");
     setZoom(1.0);
     setEditingPage(false);
+    setIsPanning(false);
   }, [materialId, materialFilename]);
+
+  useEffect(() => {
+    const el = containerRef.current;
+    if (el) {
+      el.scrollLeft = 0;
+      el.scrollTop = 0;
+    }
+  }, [materialId, targetPage]);
+
+  useEffect(() => {
+    return () => {
+      panCleanupRef.current?.();
+    };
+  }, []);
 
   useEffect(() => {
     if (!editingPage) {
@@ -397,13 +414,8 @@ export function PdfPreviewPane({
         return;
       }
 
-      // (b) Normal wheel: quick page switching when unzoomed or at vertical scroll edge
-      const atTop = el.scrollTop <= 4;
-      const atBottom = el.scrollTop + el.clientHeight >= el.scrollHeight - 4;
-      const shouldFlip =
-        zoom <= 1.02 || (e.deltaY > 0 && atBottom) || (e.deltaY < 0 && atTop);
-
-      if (!shouldFlip) return;
+      // (b) Normal wheel: quick page switching when unzoomed (scroll zoomed pages normally)
+      if (zoom > 1.02) return;
 
       e.preventDefault();
       const now = Date.now();
@@ -447,6 +459,51 @@ export function PdfPreviewPane({
     }
   }
 
+  function handleViewportMouseDown(e: ReactMouseEvent<HTMLDivElement>) {
+    if (e.button !== 0 || loading || errorMsg) return;
+    const target = e.target as HTMLElement | null;
+    if (target?.closest("button, input, a")) return;
+
+    const el = containerRef.current;
+    if (!el) return;
+
+    const hasOverflow =
+      el.scrollWidth > el.clientWidth + 2 || el.scrollHeight > el.clientHeight + 2;
+    if (zoom <= 1.02 && !hasOverflow) return;
+
+    e.preventDefault();
+    panCleanupRef.current?.();
+
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const startScrollLeft = el.scrollLeft;
+    const startScrollTop = el.scrollTop;
+    const prevCursor = document.body.style.cursor;
+    const prevUserSelect = document.body.style.userSelect;
+
+    setIsPanning(true);
+    document.body.style.cursor = "grabbing";
+    document.body.style.userSelect = "none";
+
+    const handleMouseMove = (ev: MouseEvent) => {
+      el.scrollLeft = startScrollLeft - (ev.clientX - startX);
+      el.scrollTop = startScrollTop - (ev.clientY - startY);
+    };
+
+    const cleanup = () => {
+      window.removeEventListener("mousemove", handleMouseMove);
+      window.removeEventListener("mouseup", cleanup);
+      document.body.style.cursor = prevCursor;
+      document.body.style.userSelect = prevUserSelect;
+      setIsPanning(false);
+      panCleanupRef.current = null;
+    };
+
+    panCleanupRef.current = cleanup;
+    window.addEventListener("mousemove", handleMouseMove);
+    window.addEventListener("mouseup", cleanup);
+  }
+
   if (!material) {
     return (
       <div className="flex h-full flex-col items-center justify-center bg-slate-100/70 p-6 text-center text-slate-500">
@@ -475,7 +532,7 @@ export function PdfPreviewPane({
             {material.filename}
           </p>
           <p className="truncate text-[11px] text-slate-400">
-            左/右边缘点击或滚轮切页 · Ctrl+滚轮缩放 · 双击下方页码直达
+            左/右边缘点击或滚轮切页 · Ctrl+滚轮缩放 · 放大后按住左键拖拽移动 · 双击下方页码直达
           </p>
         </div>
         <div className="flex shrink-0 items-center gap-1.5">
@@ -547,8 +604,10 @@ export function PdfPreviewPane({
         <div
           ref={containerRef}
           data-testid="pdf-scroll-viewport"
-          className={`h-full w-full overflow-auto p-4 pb-16 ${
-            isSlideMode ? "flex items-center justify-center" : ""
+          data-panning={isPanning ? "true" : "false"}
+          onMouseDown={handleViewportMouseDown}
+          className={`flex h-full w-full overflow-auto p-4 pb-16 ${
+            isPanning ? "cursor-grabbing select-none" : zoom > 1.02 ? "cursor-grab" : ""
           }`}
         >
           {loading && (
@@ -597,9 +656,12 @@ export function PdfPreviewPane({
           )}
 
           {!loading && !errorMsg && (
-            <div className="mx-auto flex justify-center">
+            <div className="m-auto flex shrink-0 justify-center">
               <canvas
                 ref={canvasRef}
+                onDoubleClick={() => {
+                  if (zoom > 1.02) setZoom(1.0);
+                }}
                 className={`block rounded bg-white ${
                   isSlideMode
                     ? "shadow-2xl ring-1 ring-white/15"
@@ -619,7 +681,11 @@ export function PdfPreviewPane({
               aria-label="点击左侧边缘上一页"
               disabled={targetPage <= 1}
               onClick={goPrevPage}
-              className="group absolute inset-y-0 left-0 z-10 flex w-[12%] min-w-[44px] max-w-[84px] items-center justify-start pl-2 focus:outline-none disabled:pointer-events-none"
+              className={`group absolute left-0 z-10 flex items-center justify-start pl-2 focus:outline-none disabled:pointer-events-none ${
+                zoom > 1.02
+                  ? "top-1/2 h-12 w-10 -translate-y-1/2"
+                  : "inset-y-0 w-[12%] min-w-[44px] max-w-[84px]"
+              }`}
             >
               <span className="flex h-10 w-8 items-center justify-center rounded-full bg-slate-900/45 text-white opacity-0 shadow-sm backdrop-blur-xs transition-opacity group-hover:opacity-100">
                 <ChevronLeft className="h-5 w-5" />
@@ -632,7 +698,11 @@ export function PdfPreviewPane({
               aria-label="点击右侧边缘下一页"
               disabled={targetPage >= effectiveTotalPages}
               onClick={goNextPage}
-              className="group absolute inset-y-0 right-0 z-10 flex w-[12%] min-w-[44px] max-w-[84px] items-center justify-end pr-2 focus:outline-none disabled:pointer-events-none"
+              className={`group absolute right-0 z-10 flex items-center justify-end pr-2 focus:outline-none disabled:pointer-events-none ${
+                zoom > 1.02
+                  ? "top-1/2 h-12 w-10 -translate-y-1/2"
+                  : "inset-y-0 w-[12%] min-w-[44px] max-w-[84px]"
+              }`}
             >
               <span className="flex h-10 w-8 items-center justify-center rounded-full bg-slate-900/45 text-white opacity-0 shadow-sm backdrop-blur-xs transition-opacity group-hover:opacity-100">
                 <ChevronRight className="h-5 w-5" />

@@ -8,6 +8,7 @@ import type {
   MaterialCategory,
   MaterialItem,
   PromptPackResponse,
+  QuizExplainResponse,
   QuizQuestion,
   QuizSubmitResponse,
   RegisterConfig,
@@ -370,5 +371,18 @@ export const api = {
     localRequest<QuizSubmitResponse>(`/local/questions/${questionId}/submit`, {
       method: "POST",
       body: JSON.stringify(payload),
+    }),
+  explainQuestion: (questionId: string) =>
+    localRequest<QuizExplainResponse>(`/local/questions/${questionId}/explain`, {
+      method: "POST",
+    }),
+  updateQuestionMastery: (questionId: string, mastery_level: QuizQuestion["mastery_level"]) =>
+    localRequest<QuizQuestion>(`/local/questions/${questionId}/mastery`, {
+      method: "PATCH",
+      body: JSON.stringify({ mastery_level }),
+    }),
+  deleteQuestion: (questionId: string) =>
+    localRequest<{ deleted: boolean; question_id: string }>(`/local/questions/${questionId}`, {
+      method: "DELETE",
     }),
 };

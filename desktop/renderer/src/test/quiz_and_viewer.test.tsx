@@ -115,6 +115,23 @@ describe("Quiz Redesign, Enhanced PPT/PDF Viewer & Visual Collapsible Chapter Tr
     expect(screen.getByTestId("pdf-zoom-reset")).toHaveTextContent("100%");
     fireEvent.wheel(viewport, { deltaY: -120, ctrlKey: true });
     expect(screen.getByTestId("pdf-zoom-reset")).toHaveTextContent("115%");
+    expect(viewport.className).toContain("cursor-grab");
+
+    // Drag-to-pan while zoomed in updates viewport scroll offsets cleanly
+    Object.defineProperty(viewport, "clientWidth", { value: 400, configurable: true });
+    Object.defineProperty(viewport, "clientHeight", { value: 400, configurable: true });
+    Object.defineProperty(viewport, "scrollWidth", { value: 900, configurable: true });
+    Object.defineProperty(viewport, "scrollHeight", { value: 900, configurable: true });
+    viewport.scrollLeft = 100;
+    viewport.scrollTop = 100;
+
+    fireEvent.mouseDown(viewport, { button: 0, clientX: 220, clientY: 220 });
+    expect(viewport.getAttribute("data-panning")).toBe("true");
+    fireEvent.mouseMove(window, { clientX: 160, clientY: 180 });
+    expect(viewport.scrollLeft).toBe(160);
+    expect(viewport.scrollTop).toBe(140);
+    fireEvent.mouseUp(window);
+    expect(viewport.getAttribute("data-panning")).toBe("false");
 
     // (e) Double-click bottom 5 / 19 indicator -> type 8 -> Enter -> jumps to page 8
     fireEvent.doubleClick(screen.getByTestId("pdf-page-jump-trigger"));
@@ -198,7 +215,7 @@ describe("Quiz Redesign, Enhanced PPT/PDF Viewer & Visual Collapsible Chapter Tr
     expect(screen.queryByTestId("material-category-tree")).not.toBeInTheDocument();
   });
 
-  it("3. Quiz redesign provides answer sheet, interactive options, single/list modes, sepia/dark themes, bookmarks, and batch check", async () => {
+  it("3. Quiz redesign matches reference card UI, keeps dark text visible, removes blank/subjective inputs, and prefers uploaded answer over AI", async () => {
     const questions: QuizQuestion[] = [
       {
         question_id: "q1",
@@ -208,6 +225,8 @@ describe("Quiz Redesign, Enhanced PPT/PDF Viewer & Visual Collapsible Chapter Tr
         stem_md: "下列排序算法中平均时间复杂度为 $O(n\\log n)$ 且不稳定的是（ ）\nA. 归并排序  B. 快速排序  C. 冒泡排序  D. 插入排序",
         options: ["A", "B", "C", "D"],
         figure_urls: [],
+        knowledge_tags: ["数据结构", "内部排序", "时间复杂度"],
+        answer_source: "uploaded",
         has_cached_answer: true,
         reference_answer_md: null,
         last_feedback_md: null,
@@ -216,11 +235,13 @@ describe("Quiz Redesign, Enhanced PPT/PDF Viewer & Visual Collapsible Chapter Tr
       {
         question_id: "q2",
         subject_id: "sub_ds",
-        chapter_id: "ch_2",
-        question_type: "choice",
-        stem_md: "栈的操作特性是（ ）\nA. 先进先出  B. 后进先出  C. 随机存取  D. 双向插入",
-        options: ["A", "B", "C", "D"],
+        chapter_id: "ch_1",
+        question_type: "fill_blank",
+        stem_md: "具有 10 个顶点的无向完全图共有 ____ 条边。",
+        options: [],
         figure_urls: [],
+        knowledge_tags: ["图论基础"],
+        answer_source: null,
         has_cached_answer: false,
         reference_answer_md: null,
         last_feedback_md: null,
@@ -228,10 +249,10 @@ describe("Quiz Redesign, Enhanced PPT/PDF Viewer & Visual Collapsible Chapter Tr
       },
     ];
 
-    const submittedPayloads: Array<{ qid: string; user_answer: string }> = [];
+    const explainCalls: string[] = [];
     vi.stubGlobal(
       "fetch",
-      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      vi.fn(async (input: RequestInfo | URL) => {
         const url = String(input);
         if (url.endsWith("/local/subjects/sub_ds/chapters")) {
           return jsonResponse({
@@ -244,21 +265,17 @@ describe("Quiz Redesign, Enhanced PPT/PDF Viewer & Visual Collapsible Chapter Tr
           return jsonResponse({
             questions: questions.map((q) => ({
               ...q,
-              reference_answer_md: reveal && q.question_id === "q1" ? "正确答案：B" : null,
+              reference_answer_md: reveal && q.question_id === "q1" ? "原卷答案：B" : null,
             })),
           });
         }
-        if (url.includes("/local/questions/") && url.endsWith("/submit")) {
-          const qid = url.split("/local/questions/")[1].split("/submit")[0];
-          const body = JSON.parse(String(init?.body || "{}"));
-          submittedPayloads.push({ qid, user_answer: body.user_answer });
+        if (url.endsWith("/local/questions/q2/explain")) {
+          explainCalls.push("q2");
           return jsonResponse({
-            question_id: qid,
-            is_correct: true,
-            score_pct: 100,
-            mastery_level: "mastered",
-            feedback_md: "回答正确",
-            reference_answer_md: `正确答案：${body.user_answer}`,
+            question_id: "q2",
+            reference_answer_md: "AI 生成解析：无向完全图边数为 $\\frac{n(n-1)}{2} = 45$。",
+            answer_source: "ai_generated",
+            knowledge_tags: ["图论基础", "完全图"],
             sources: [],
           });
         }
@@ -268,37 +285,47 @@ describe("Quiz Redesign, Enhanced PPT/PDF Viewer & Visual Collapsible Chapter Tr
 
     render(<Quiz subject={subject} offlineMode={false} />);
 
-    // Single-question mode initially renders q1 and hides q2
+    // Single-question mode initially renders q1 with top-right knowledge tags and hides q2
     await screen.findByTestId("quiz-card-q1");
     expect(screen.queryByTestId("quiz-card-q2")).not.toBeInTheDocument();
+    expect(screen.getByTestId("quiz-tags-q1")).toHaveTextContent("内部排序");
 
-    // Switch reading theme to 护眼 (sepia) -> 夜间 (dark)
+    // Switch reading theme to 护眼 (sepia) -> 夜间 (dark) and verify MarkdownMath inherits text color (not hardcoded dark slate-800)
     fireEvent.click(screen.getByTestId("quiz-theme-sepia"));
     expect(screen.getByTestId("quiz-workspace").className).toContain("bg-[#f4efe1]");
     fireEvent.click(screen.getByTestId("quiz-theme-dark"));
     expect(screen.getByTestId("quiz-workspace").className).toContain("bg-[#11151d]");
+    const markdownEls = screen.getByTestId("quiz-workspace").querySelectorAll(".markdown-body");
+    expect(markdownEls.length).toBeGreaterThan(0);
+    markdownEls.forEach((el) => {
+      expect(el.className).toContain("text-inherit");
+      expect(el.className).not.toContain("text-slate-800");
+    });
 
-    // Select option B on q1 and bookmark q1
+    // Click option B and bookmark q1
     fireEvent.click(screen.getByTestId("quiz-option-q1-B"));
     fireEvent.click(screen.getByTestId("quiz-bookmark-q1"));
     expect(screen.getByTestId("quiz-bookmark-q1")).toHaveTextContent("已收藏");
 
-    // Switch to 整卷速刷 (list mode) -> both q1 and q2 visible
+    // Reveal q1 answer -> shows uploaded answer WITHOUT calling /explain
+    fireEvent.click(screen.getByTestId("reveal-cached-q1"));
+    const q1AnswerBox = await screen.findByTestId("cached-answer-q1");
+    expect(q1AnswerBox).toHaveTextContent("原卷自带答案");
+    expect(q1AnswerBox).toHaveTextContent("原卷答案：B");
+    expect(explainCalls).toEqual([]);
+
+    // Switch to 整卷速刷 (list mode) -> fill_blank q2 renders NO text answer input and NO submit-for-grading button
     fireEvent.click(screen.getByTestId("quiz-mode-list"));
     expect(screen.getByTestId("quiz-card-q1")).toBeInTheDocument();
     expect(screen.getByTestId("quiz-card-q2")).toBeInTheDocument();
+    expect(screen.queryByPlaceholderText(/输入你的解答/)).not.toBeInTheDocument();
+    expect(screen.queryByTestId("quiz-submit-q2")).not.toBeInTheDocument();
 
-    // Select option B on q2 and batch check all drafted answers (q1 + q2)
-    fireEvent.click(screen.getByTestId("quiz-option-q2-B"));
-    const batchBtn = screen.getByTestId("quiz-batch-submit");
-    expect(batchBtn).toHaveTextContent("批量检查已选 (2)");
-    fireEvent.click(batchBtn);
-
-    await waitFor(() => expect(submittedPayloads).toHaveLength(2));
-    expect(submittedPayloads).toEqual([
-      { qid: "q1", user_answer: "B" },
-      { qid: "q2", user_answer: "B" },
-    ]);
+    // Clicking 查看答案与解析 on q2 (no uploaded answer) invokes POST /explain and renders AI explanation
+    fireEvent.click(screen.getByTestId("reveal-cached-q2"));
+    const q2AnswerBox = await screen.findByTestId("cached-answer-q2");
+    expect(q2AnswerBox).toHaveTextContent("AI 生成解析");
+    expect(explainCalls).toEqual(["q2"]);
 
     // Filter by bookmarked -> only q1 stays visible
     fireEvent.click(screen.getByTestId("quiz-filter-bookmarked"));
