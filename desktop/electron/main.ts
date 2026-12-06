@@ -7,8 +7,25 @@ import path from "node:path";
 
 const LOCAL_AGENT_PORT = process.env.LOCAL_AGENT_PORT || "18765";
 const LOCAL_AGENT_URL = `http://127.0.0.1:${LOCAL_AGENT_PORT}`;
-// Default points to localhost; set CLOUD_HELPER_URL=http://<YOUR_SERVER_IP>:18090 for your remote server.
-const CLOUD_HELPER_URL = (process.env.CLOUD_HELPER_URL || "http://127.0.0.1:18090").replace(/\/+$/, "");
+// Default points to localhost; set CLOUD_HELPER_URL or package a gitignored cloud-config.local.json alongside main.js.
+function resolveCloudHelperUrl(): string {
+  const fromEnv = (process.env.CLOUD_HELPER_URL || "").trim();
+  if (fromEnv) return fromEnv.replace(/\/+$/, "");
+  try {
+    const cfgPath = path.join(__dirname, "cloud-config.local.json");
+    if (fs.existsSync(cfgPath)) {
+      const parsed = JSON.parse(fs.readFileSync(cfgPath, "utf8")) as { cloudHelperUrl?: string };
+      if (parsed?.cloudHelperUrl && parsed.cloudHelperUrl.trim()) {
+        return parsed.cloudHelperUrl.trim().replace(/\/+$/, "");
+      }
+    }
+  } catch {
+    // ignore malformed optional config
+  }
+  return "http://127.0.0.1:18090";
+}
+
+const CLOUD_HELPER_URL = resolveCloudHelperUrl();
 const OFFLINE_CACHE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
 
 // Generate random 32-byte token per Electron launch for X-Local-Token protection.
