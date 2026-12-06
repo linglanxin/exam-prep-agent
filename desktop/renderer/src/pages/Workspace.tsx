@@ -12,9 +12,9 @@ import {
   Send,
   Sparkles,
   Trash2,
-  Wand2,
 } from "lucide-react";
 import { ClipboardEvent, DragEvent, FormEvent, MouseEvent as ReactMouseEvent, useEffect, useMemo, useRef, useState } from "react";
+import { ChapterTreePanel } from "@/components/ChapterTreePanel";
 import { MarkdownMath } from "@/components/MarkdownMath";
 import {
   MaterialContextMenu,
@@ -133,6 +133,9 @@ export function Workspace({ subject, offlineMode, llmSettings }: WorkspaceProps)
   const [task, setTask] = useState<LocalTaskStatus | null>(null);
   const [batchProgress, setBatchProgress] = useState<BatchUploadProgress | null>(null);
   const [isDragging, setIsDragging] = useState(false);
+  const [uploadSectionCollapsed, setUploadSectionCollapsed] = useState(false);
+  const [chapterSectionCollapsed, setChapterSectionCollapsed] = useState(false);
+  const [materialSectionCollapsed, setMaterialSectionCollapsed] = useState(false);
   const [collapsedCategories, setCollapsedCategories] = useState<Record<string, boolean>>({});
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<MaterialItem | null>(null);
@@ -191,12 +194,22 @@ export function Workspace({ subject, offlineMode, llmSettings }: WorkspaceProps)
     }
   }
 
+  async function refreshChapters() {
+    try {
+      const res = await api.listChapters(subject.subject_id);
+      setChapters(res.chapters);
+    } catch {
+      // keep existing chapters if endpoint not mocked in older tests
+    }
+  }
+
   useEffect(() => {
     setActiveMaterial(null);
     setPreviewPage(1);
     setPreviewVersion(0);
     setChapters(subject.chapters || []);
     void refreshMaterials();
+    void refreshChapters();
   }, [subject.subject_id]);
 
   const groupedCategories = useMemo(() => {
@@ -396,6 +409,17 @@ export function Workspace({ subject, offlineMode, llmSettings }: WorkspaceProps)
     }
   }
 
+  async function handleChapterAssign(materialId: string, chapterId: string | null) {
+    setErrorBanner(null);
+    try {
+      const updated = await api.updateMaterial(materialId, { chapter_id: chapterId });
+      setMaterials((prev) => prev.map((m) => (m.material_id === materialId ? updated : m)));
+      setActiveMaterial((prev) => (prev?.material_id === materialId ? updated : prev));
+    } catch (err: unknown) {
+      setErrorBanner(err instanceof ApiClientError ? err.message : "挂载章节失败");
+    }
+  }
+
   async function handleRegeneratePreview(material: MaterialItem) {
     if (regeneratingId) return;
     setRegeneratingId(material.material_id);
@@ -453,6 +477,7 @@ export function Workspace({ subject, offlineMode, llmSettings }: WorkspaceProps)
     try {
       const res = await api.induceChapters(subject.subject_id);
       setChapters(res.chapters);
+      await refreshMaterials();
     } catch (err: unknown) {
       setErrorBanner(err instanceof ApiClientError ? err.message : "归纳章节失败");
     }
@@ -644,140 +669,214 @@ export function Workspace({ subject, offlineMode, llmSettings }: WorkspaceProps)
         style={{ width: `${paneWidths.leftPct}%` }}
         className="flex min-w-0 shrink-0 flex-col bg-white"
       >
-        <div className="border-b border-slate-200 p-3">
+        <div className="border-b border-slate-200 px-3 py-2.5">
           <p className="truncate text-sm font-bold text-slate-900">{subject.name}</p>
-          <p className="text-[11px] text-slate-500">本地资料库与章节目录</p>
+          <p className="text-[11px] text-slate-500">本地资料库与章节知识树</p>
         </div>
 
-        <div className="space-y-2.5 border-b border-slate-200 p-3">
-          <div
-            data-testid="upload-dropzone"
-            onDragOver={(e) => {
-              e.preventDefault();
-              if (!offlineMode) setIsDragging(true);
-            }}
-            onDragLeave={() => setIsDragging(false)}
-            onDrop={handleDrop}
-            className={`rounded-lg border border-dashed p-3 text-center text-xs transition ${
-              offlineMode
-                ? "border-slate-200 bg-slate-50 text-slate-400"
-                : isDragging
-                ? "border-indigo-500 bg-indigo-50 text-indigo-800"
-                : "border-indigo-300 bg-indigo-50/40 text-indigo-700"
-            }`}
-          >
-            <FileUp className="mx-auto mb-1 h-4 w-4" />
-            <label className={offlineMode ? "cursor-not-allowed" : "block cursor-pointer font-medium"}>
-              {offlineMode ? "离线模式禁止上传" : "拖拽或点击多选课件 / ≤50MB .zip"}
-              <input
-                type="file"
-                multiple
-                accept=".pdf,.pptx,.ppt,.docx,.doc,.png,.jpg,.jpeg,.zip"
-                disabled={offlineMode}
-                data-testid="upload-material-input"
-                className="hidden"
-                onChange={(e) => {
-                  const files = Array.from(e.target.files ?? []);
-                  e.target.value = "";
-                  if (files.length > 0) {
-                    enqueueFilesUpload(files);
-                  }
-                }}
-              />
-            </label>
+        <div className="border-b border-slate-200 px-3 py-2">
+          <div className="flex items-center justify-between">
+            <button
+              type="button"
+              data-testid="section-toggle-upload"
+              aria-expanded={!uploadSectionCollapsed}
+              onClick={() => setUploadSectionCollapsed((v) => !v)}
+              className="flex items-center gap-1 text-xs font-semibold text-slate-700 hover:text-indigo-700"
+            >
+              {uploadSectionCollapsed ? (
+                <ChevronRight className="h-3.5 w-3.5 text-slate-400" />
+              ) : (
+                <ChevronDown className="h-3.5 w-3.5 text-slate-400" />
+              )}
+              <span>导入资料</span>
+            </button>
+            <span className="text-[10px] text-slate-400">支持多选 / 拖拽 / 链接</span>
           </div>
 
-          <form onSubmit={handleUrlImport} className="flex gap-1.5">
-            <div className="relative flex-1">
-              <Link2 className="pointer-events-none absolute left-2 top-2 h-3.5 w-3.5 text-slate-400" />
-              <input
-                type="url"
-                disabled={offlineMode}
-                value={urlInput}
-                onChange={(e) => setUrlInput(e.target.value)}
-                placeholder="导入公开 HTTP(S) 链接"
-                className="w-full rounded-md border border-slate-300 py-1.5 pl-7 pr-2 text-xs disabled:bg-slate-100"
-              />
-            </div>
-            <button
-              type="submit"
-              disabled={offlineMode || !urlInput.trim()}
-              className="rounded-md bg-slate-800 px-2.5 text-xs font-medium text-white hover:bg-slate-900 disabled:opacity-40"
-            >
-              导入
-            </button>
-          </form>
+          {!uploadSectionCollapsed && (
+            <div className="mt-2 space-y-2">
+              <div
+                data-testid="upload-dropzone"
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  if (!offlineMode) setIsDragging(true);
+                }}
+                onDragLeave={() => setIsDragging(false)}
+                onDrop={handleDrop}
+                className={`rounded-lg border border-dashed p-3 text-center text-xs transition ${
+                  offlineMode
+                    ? "border-slate-200 bg-slate-50 text-slate-400"
+                    : isDragging
+                    ? "border-indigo-500 bg-indigo-50 text-indigo-800"
+                    : "border-indigo-300 bg-indigo-50/40 text-indigo-700"
+                }`}
+              >
+                <FileUp className="mx-auto mb-1 h-4 w-4" />
+                <label className={offlineMode ? "cursor-not-allowed" : "block cursor-pointer font-medium"}>
+                  {offlineMode ? "离线模式禁止上传" : "拖拽或点击多选课件 / ≤50MB .zip"}
+                  <input
+                    type="file"
+                    multiple
+                    accept=".pdf,.pptx,.ppt,.docx,.doc,.png,.jpg,.jpeg,.zip"
+                    disabled={offlineMode}
+                    data-testid="upload-material-input"
+                    className="hidden"
+                    onChange={(e) => {
+                      const files = Array.from(e.target.files ?? []);
+                      e.target.value = "";
+                      if (files.length > 0) {
+                        enqueueFilesUpload(files);
+                      }
+                    }}
+                  />
+                </label>
+              </div>
 
-          {batchProgress && (
-            <div
-              data-testid="batch-upload-progress"
-              className="rounded-md border border-indigo-200 bg-indigo-50/60 p-2 text-[11px] text-indigo-900"
-            >
-              <div className="flex items-center justify-between gap-2 font-semibold">
-                <span className="truncate">
-                  正在导入 {batchProgress.current} / {batchProgress.total}：{batchProgress.currentFilename}
-                </span>
-                <span className="shrink-0">
-                  {Math.round((batchProgress.current / Math.max(1, batchProgress.total)) * 100)}%
-                </span>
-              </div>
-              <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-indigo-100">
-                <div
-                  className="h-full bg-indigo-600 transition-all"
-                  style={{
-                    width: `${Math.round((batchProgress.current / Math.max(1, batchProgress.total)) * 100)}%`,
-                  }}
-                />
-              </div>
-            </div>
-          )}
+              <form onSubmit={handleUrlImport} className="flex gap-1.5">
+                <div className="relative flex-1">
+                  <Link2 className="pointer-events-none absolute left-2 top-2 h-3.5 w-3.5 text-slate-400" />
+                  <input
+                    type="url"
+                    disabled={offlineMode}
+                    value={urlInput}
+                    onChange={(e) => setUrlInput(e.target.value)}
+                    placeholder="导入公开 HTTP(S) 链接"
+                    className="w-full rounded-md border border-slate-300 py-1.5 pl-7 pr-2 text-xs disabled:bg-slate-100"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  disabled={offlineMode || !urlInput.trim()}
+                  className="rounded-md bg-slate-800 px-2.5 text-xs font-medium text-white hover:bg-slate-900 disabled:opacity-40"
+                >
+                  导入
+                </button>
+              </form>
 
-          {task && (
-            <div data-testid="async-task-progress" className="rounded-md bg-slate-50 p-2 text-[11px]">
-              <div className="flex justify-between font-medium text-slate-700">
-                <span>阶段：{task.stage}</span>
-                <span>{task.progress_pct}%</span>
-              </div>
-              <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-slate-200">
+              {batchProgress && (
                 <div
-                  className={`h-full transition-all ${task.status === "failed" ? "bg-red-500" : "bg-indigo-600"}`}
-                  style={{ width: `${task.progress_pct}%` }}
-                />
-              </div>
-              {task.error && <p className="mt-1 text-red-600">{task.error.message}</p>}
+                  data-testid="batch-upload-progress"
+                  className="rounded-md border border-indigo-200 bg-indigo-50/60 p-2 text-[11px] text-indigo-900"
+                >
+                  <div className="flex items-center justify-between gap-2 font-semibold">
+                    <span className="truncate">
+                      正在导入 {batchProgress.current} / {batchProgress.total}：{batchProgress.currentFilename}
+                    </span>
+                    <span className="shrink-0">
+                      {Math.round((batchProgress.current / Math.max(1, batchProgress.total)) * 100)}%
+                    </span>
+                  </div>
+                  <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-indigo-100">
+                    <div
+                      className="h-full bg-indigo-600 transition-all"
+                      style={{
+                        width: `${Math.round((batchProgress.current / Math.max(1, batchProgress.total)) * 100)}%`,
+                      }}
+                    />
+                  </div>
+                </div>
+              )}
+
+              {task && (
+                <div data-testid="async-task-progress" className="rounded-md bg-slate-50 p-2 text-[11px]">
+                  <div className="flex justify-between font-medium text-slate-700">
+                    <span>阶段：{task.stage}</span>
+                    <span>{task.progress_pct}%</span>
+                  </div>
+                  <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-slate-200">
+                    <div
+                      className={`h-full transition-all ${task.status === "failed" ? "bg-red-500" : "bg-indigo-600"}`}
+                      style={{ width: `${task.progress_pct}%` }}
+                    />
+                  </div>
+                  {task.error && <p className="mt-1 text-red-600">{task.error.message}</p>}
+                </div>
+              )}
             </div>
           )}
         </div>
 
         <div className="flex-1 space-y-3 overflow-y-auto p-3">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-slate-700">章节树（{chapters.length}）</span>
-            <button
-              type="button"
-              disabled={offlineMode}
-              onClick={handleInduceChapters}
-              className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium text-indigo-700 hover:bg-indigo-50 disabled:opacity-40"
-            >
-              <Wand2 className="h-3 w-3" /> 根据课件归纳章节
-            </button>
-          </div>
-          {chapters.length > 0 && (
-            <ul className="space-y-1 text-xs text-slate-600">
-              {chapters.map((ch) => (
-                <li key={ch.chapter_id} className="truncate rounded px-2 py-1 hover:bg-slate-50">
-                  {ch.order_no}. {ch.title}
-                </li>
-              ))}
-            </ul>
-          )}
-
-          <div className="border-t border-slate-100 pt-2">
-            <div className="mb-2 flex items-center justify-between">
-              <p className="text-xs font-semibold text-slate-700">资料列表（{materials.length}）</p>
-              <span className="text-[10px] text-slate-400">右键管理</span>
+          {/* Visual Collapsible Chapter Tree Section */}
+          <div>
+            <div className="mb-1.5 flex items-center justify-between">
+              <button
+                type="button"
+                data-testid="section-toggle-chapters"
+                aria-expanded={!chapterSectionCollapsed}
+                onClick={() => setChapterSectionCollapsed((v) => !v)}
+                className="flex items-center gap-1 text-xs font-semibold text-slate-700 hover:text-indigo-700"
+              >
+                {chapterSectionCollapsed ? (
+                  <ChevronRight className="h-3.5 w-3.5 text-slate-400" />
+                ) : (
+                  <ChevronDown className="h-3.5 w-3.5 text-slate-400" />
+                )}
+                <span>章节树（{chapters.length}）</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setChapterSectionCollapsed((v) => !v)}
+                className="text-[10px] text-slate-400 hover:text-slate-600"
+              >
+                {chapterSectionCollapsed ? "展开" : "折叠"}
+              </button>
             </div>
 
-            {groupedCategories.length === 0 ? (
+            {!chapterSectionCollapsed && (
+              <ChapterTreePanel
+                subjectName={subject.name}
+                chapters={chapters}
+                materials={materials}
+                activeMaterialId={activeMaterial?.material_id ?? null}
+                offlineMode={offlineMode}
+                onInduceChapters={() => void handleInduceChapters()}
+                onSelectMaterial={handleOpenPreview}
+                onContextMenuMaterial={(e, m) => setContextMenu({ material: m, x: e.clientX, y: e.clientY })}
+              />
+            )}
+          </div>
+
+          {/* Collapsible Categorized Materials List Section */}
+          <div className="border-t border-slate-100 pt-2">
+            <div className="mb-2 flex items-center justify-between gap-1">
+              <button
+                type="button"
+                data-testid="section-toggle-materials"
+                aria-expanded={!materialSectionCollapsed}
+                onClick={() => setMaterialSectionCollapsed((v) => !v)}
+                className="flex items-center gap-1 text-xs font-semibold text-slate-700 hover:text-indigo-700"
+              >
+                {materialSectionCollapsed ? (
+                  <ChevronRight className="h-3.5 w-3.5 text-slate-400" />
+                ) : (
+                  <ChevronDown className="h-3.5 w-3.5 text-slate-400" />
+                )}
+                <span>资料列表（{materials.length}）</span>
+              </button>
+              <div className="flex items-center gap-2">
+                {!materialSectionCollapsed && groupedCategories.length > 1 && (
+                  <button
+                    type="button"
+                    data-testid="toggle-all-categories-btn"
+                    onClick={() => {
+                      const anyExpanded = groupedCategories.some((g) => !collapsedCategories[g.category]);
+                      const next: Record<string, boolean> = {};
+                      for (const g of groupedCategories) {
+                        next[g.category] = anyExpanded;
+                      }
+                      setCollapsedCategories(next);
+                    }}
+                    className="text-[10px] text-indigo-600 hover:underline"
+                  >
+                    {groupedCategories.some((g) => !collapsedCategories[g.category]) ? "全部折叠" : "全部展开"}
+                  </button>
+                )}
+                <span className="text-[10px] text-slate-400">右键管理</span>
+              </div>
+            </div>
+
+            {!materialSectionCollapsed && (groupedCategories.length === 0 ? (
               <p className="rounded-lg border border-dashed border-slate-200 py-5 text-center text-[11px] text-slate-400">
                 暂无资料，可拖入 PPT/PDF/Word 文件
               </p>
@@ -869,7 +968,7 @@ export function Workspace({ subject, offlineMode, llmSettings }: WorkspaceProps)
                   );
                 })}
               </div>
-            )}
+            ))}
           </div>
         </div>
       </aside>
@@ -1114,12 +1213,14 @@ export function Workspace({ subject, offlineMode, llmSettings }: WorkspaceProps)
       {contextMenu && (
         <MaterialContextMenu
           material={contextMenu.material}
+          chapters={chapters}
           x={contextMenu.x}
           y={contextMenu.y}
           onClose={() => setContextMenu(null)}
           onPreview={(m) => handleOpenPreview(m, true)}
           onOpenRaw={(m) => void handleOpenRawFile(m)}
           onChangeCategory={(m, cat) => void handleCategoryChange(m.material_id, cat)}
+          onChangeChapter={(m, cid) => void handleChapterAssign(m.material_id, cid)}
           onRegeneratePreview={(m) => void handleRegeneratePreview(m)}
           onRequestDelete={(m) => setDeleteTarget(m)}
         />

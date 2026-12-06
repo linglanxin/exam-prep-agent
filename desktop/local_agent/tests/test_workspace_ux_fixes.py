@@ -330,3 +330,47 @@ def test_v1_schema_migration_unlocks_five_categories_and_preview_error(tmp_path:
         assert updated_err["preview_error"] == "test failure"
     finally:
         store.close()
+
+
+def test_list_chapters_induce_auto_link_and_unassign_chapter(tmp_path: Path) -> None:
+    samples = generate_samples(tmp_path / "samples")
+    client, _data_dir, headers = _create_test_client(tmp_path)
+    with client:
+        sub = client.post("/local/subjects", headers=headers, json={"name": "算法"}).json()
+        sid = sub["subject_id"]
+
+        # Unknown subject -> 404
+        r_missing = client.get("/local/subjects/sub_missing/chapters", headers=headers)
+        assert r_missing.status_code == 404
+
+        with samples["pdf"].open("rb") as fp:
+            up = client.post(
+                f"/local/subjects/{sid}/materials",
+                headers=headers,
+                files={"file": ("第1章_分治与递归.pdf", fp, "application/pdf")},
+            )
+        assert up.status_code == 202
+        t = _poll_task(client, headers, up.json()["task_id"])
+        mid = t["material_ids"][0]
+
+        # Induce chapters in Mode B -> auto-links matching material
+        ind_resp = client.post(f"/local/subjects/{sid}/chapters/induce", headers=headers)
+        assert ind_resp.status_code == 200
+        chapters = ind_resp.json()["chapters"]
+        assert len(chapters) >= 1
+
+        list_ch = client.get(f"/local/subjects/{sid}/chapters", headers=headers)
+        assert list_ch.status_code == 200
+        assert len(list_ch.json()["chapters"]) == len(chapters)
+
+        mats = client.get(f"/local/subjects/{sid}/materials", headers=headers).json()["materials"]
+        assert mats[0]["chapter_id"] == chapters[0]["chapter_id"]
+
+        # Explicitly unassign chapter via PATCH {"chapter_id": null}
+        patch_resp = client.patch(
+            f"/local/materials/{mid}",
+            headers=headers,
+            json={"chapter_id": None},
+        )
+        assert patch_resp.status_code == 200
+        assert patch_resp.json()["chapter_id"] is None

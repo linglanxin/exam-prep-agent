@@ -229,11 +229,15 @@ class PreviewConverter:
                             pres = app.Presentations.Open(src_abs, 1, 0, 0)
                         preview_pdf_path.unlink(missing_ok=True)
                         try:
-                            # 2 == ppFixedFormatTypePDF
-                            pres.ExportAsFixedFormat(dst_abs, 2)
+                            # FixedFormatType=2 (PDF), Intent=2 (Print high-DPI vector quality)
+                            pres.ExportAsFixedFormat(dst_abs, 2, 2)
                         except Exception:
-                            # 32 == ppSaveAsPDF
-                            pres.SaveAs(dst_abs, 32)
+                            try:
+                                # 2 == ppFixedFormatTypePDF
+                                pres.ExportAsFixedFormat(dst_abs, 2)
+                            except Exception:
+                                # 32 == ppSaveAsPDF
+                                pres.SaveAs(dst_abs, 32)
                         if preview_pdf_path.exists():
                             _validate_preview_pdf(source_path, preview_pdf_path)
                             return True, None
