@@ -158,5 +158,6 @@ declare module "electron" {
   };
   export const shell: {
     openPath(fullPath: string): Promise<string>;
+    openExternal(url: string): Promise<void>;
   };
 }

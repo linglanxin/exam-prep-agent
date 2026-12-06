@@ -14,7 +14,8 @@ function resolveCloudHelperUrl(): string {
   try {
     const cfgPath = path.join(__dirname, "cloud-config.local.json");
     if (fs.existsSync(cfgPath)) {
-      const parsed = JSON.parse(fs.readFileSync(cfgPath, "utf8")) as { cloudHelperUrl?: string };
+      const rawText = fs.readFileSync(cfgPath, "utf8").replace(/^\uFEFF/, "").trim();
+      const parsed = JSON.parse(rawText) as { cloudHelperUrl?: string };
       if (parsed?.cloudHelperUrl && parsed.cloudHelperUrl.trim()) {
         return parsed.cloudHelperUrl.trim().replace(/\/+$/, "");
       }
