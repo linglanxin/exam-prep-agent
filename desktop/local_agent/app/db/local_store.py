@@ -154,6 +154,18 @@ class LocalStore:
                     updated_at TEXT NOT NULL
                 )
                 """,
+                """
+                CREATE TABLE IF NOT EXISTS bilibili_video_cache (
+                    cache_key TEXT PRIMARY KEY,
+                    subject_name TEXT NOT NULL,
+                    section TEXT NOT NULL,
+                    topic TEXT NOT NULL,
+                    mode TEXT NOT NULL,
+                    search_url TEXT NOT NULL,
+                    payload_json TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                )
+                """,
             ]
             for stmt in ddl:
                 self._conn.execute(stmt)
@@ -913,3 +925,51 @@ class LocalStore:
                 pass
 
         return {"deleted": True, "question_id": question_id}
+
+    # --- Bilibili Video Cache ---
+    def get_video_cache(self, cache_key: str) -> dict[str, Any] | None:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT * FROM bilibili_video_cache WHERE cache_key = ?",
+                (cache_key,),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def set_video_cache(
+        self,
+        *,
+        cache_key: str,
+        subject_name: str,
+        section: str,
+        topic: str,
+        mode: str,
+        search_url: str,
+        payload: dict[str, Any],
+    ) -> None:
+        with self._lock:
+            self._conn.execute(
+                """
+                INSERT INTO bilibili_video_cache (
+                    cache_key, subject_name, section, topic, mode, search_url, payload_json, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(cache_key) DO UPDATE SET
+                    subject_name = excluded.subject_name,
+                    section = excluded.section,
+                    topic = excluded.topic,
+                    mode = excluded.mode,
+                    search_url = excluded.search_url,
+                    payload_json = excluded.payload_json,
+                    updated_at = excluded.updated_at
+                """,
+                (
+                    cache_key,
+                    subject_name,
+                    section,
+                    topic,
+                    mode,
+                    search_url,
+                    json.dumps(payload, ensure_ascii=False),
+                    utc_now_iso(),
+                ),
+            )
+            self._conn.commit()

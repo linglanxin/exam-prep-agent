@@ -86,6 +86,13 @@ class QuestionMasteryPayload(BaseModel):
     mastery_level: str
 
 
+class BilibiliSearchPayload(BaseModel):
+    section: str = "micro_topic"
+    topic: str | None = None
+    query: str | None = None
+    refresh: bool = False
+
+
 @router.get("/health")
 def local_health(request: Request) -> dict[str, Any]:
     pub = request.app.state.llm_router.get_public_settings()
@@ -451,3 +458,23 @@ def update_question_mastery(
 @router.delete("/questions/{question_id}")
 def delete_question(question_id: str, request: Request) -> dict[str, Any]:
     return request.app.state.store.delete_exam_question(question_id)
+
+
+@router.get("/subjects/{subject_id}/videos/overview")
+def get_subject_videos_overview(subject_id: str, request: Request) -> dict[str, Any]:
+    return request.app.state.bilibili_service.get_subject_overview(subject_id)
+
+
+@router.post("/subjects/{subject_id}/videos/search")
+def search_subject_videos(
+    subject_id: str,
+    payload: BilibiliSearchPayload,
+    request: Request,
+) -> dict[str, Any]:
+    return request.app.state.bilibili_service.search_videos(
+        subject_id,
+        section=payload.section,
+        topic=payload.topic,
+        query=payload.query,
+        refresh=payload.refresh,
+    )

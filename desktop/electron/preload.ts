@@ -25,4 +25,6 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   clearSession: (): Promise<{ ok: boolean }> => ipcRenderer.invoke("session:clear"),
   openMaterialRawFile: (rawRelPath: string): Promise<{ ok: boolean; error?: string }> =>
     ipcRenderer.invoke("material:open-raw", rawRelPath),
+  openExternalUrl: (url: string): Promise<{ ok: boolean; error?: string }> =>
+    ipcRenderer.invoke("shell:open-external", url),
 });
