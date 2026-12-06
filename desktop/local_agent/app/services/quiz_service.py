@@ -8,6 +8,7 @@ from app.core.errors import AppError
 from app.db.local_store import LocalStore
 from app.services.embedding_client import EmbeddingClient
 from app.services.llm_router import LLMRouter
+from app.services.question_splitter import is_exam_header_noise
 from app.services.tutor_agent import build_sources
 
 VALID_MASTERY = ("unattempted", "wrong", "partial", "mastered")
@@ -49,6 +50,30 @@ class QuizService:
         self.llm_router = llm_router
         self.embedding_client = embedding_client
 
+    def _resolve_knowledge_tags(
+        self,
+        raw_tags_json: str | None,
+        subject_name: str | None,
+        chapter_title: str | None,
+    ) -> list[str]:
+        tags: list[str] = []
+        try:
+            parsed = json.loads(raw_tags_json or "[]")
+            if isinstance(parsed, list):
+                for item in parsed:
+                    t = str(item).strip()
+                    if t and t not in tags:
+                        tags.append(t)
+        except json.JSONDecodeError:
+            pass
+
+        if not tags:
+            if subject_name and subject_name.strip():
+                tags.append(subject_name.strip())
+            if chapter_title and chapter_title.strip() and chapter_title.strip() not in tags:
+                tags.append(chapter_title.strip())
+        return tags[:4]
+
     def list_questions(
         self,
         subject_id: str,
@@ -57,15 +82,26 @@ class QuizService:
         wrong_only: bool = False,
         reveal_cached: bool = False,
     ) -> list[dict[str, Any]]:
-        if not self.store.get_subject(subject_id):
+        subject = self.store.get_subject(subject_id)
+        if not subject:
             raise AppError(404, "NOT_FOUND", "学科不存在")
 
+        chapters_map = {c["chapter_id"]: c["title"] for c in self.store.list_chapters(subject_id)}
         rows = self.store.list_exam_questions(subject_id, chapter_id=chapter_id, wrong_only=wrong_only)
         items: list[dict[str, Any]] = []
         for r in rows:
+            if is_exam_header_noise(r["stem_md"]):
+                continue
             qid = r["question_id"]
             fig_rels: list[str] = json.loads(r["figure_urls_json"])
             has_cached = bool(r["reference_answer_md"] or r["last_feedback_md"])
+            ch_title = chapters_map.get(r["chapter_id"]) if r["chapter_id"] else None
+            knowledge_tags = self._resolve_knowledge_tags(
+                r.get("tags_json"),
+                subject.get("name"),
+                ch_title,
+            )
+            ans_source = r.get("answer_source") or ("uploaded" if r.get("reference_answer_md") else None)
             items.append(
                 {
                     "question_id": qid,
@@ -75,6 +111,8 @@ class QuizService:
                     "stem_md": r["stem_md"],
                     "options": json.loads(r["options_json"]),
                     "figure_urls": [f"/local/files/figure/{qid}/{idx}" for idx in range(len(fig_rels))],
+                    "knowledge_tags": knowledge_tags,
+                    "answer_source": ans_source,
                     "has_cached_answer": has_cached,
                     "reference_answer_md": r["reference_answer_md"] if reveal_cached else None,
                     "last_feedback_md": r["last_feedback_md"] if reveal_cached else None,
@@ -82,6 +120,112 @@ class QuizService:
                 }
             )
         return items
+
+    def explain_question(self, question_id: str) -> dict[str, Any]:
+        question = self.store.get_exam_question(question_id)
+        if not question:
+            raise AppError(404, "NOT_FOUND", "题目不存在")
+
+        subject = self.store.get_subject(question["subject_id"])
+        chapters_map = {c["chapter_id"]: c["title"] for c in self.store.list_chapters(question["subject_id"])}
+        ch_title = chapters_map.get(question["chapter_id"]) if question.get("chapter_id") else None
+        existing_tags = self._resolve_knowledge_tags(
+            question.get("tags_json"),
+            subject.get("name") if subject else None,
+            ch_title,
+        )
+
+        # Prefer user-uploaded/already-cached answer without burning LLM tokens.
+        existing_ref = (question.get("reference_answer_md") or "").strip()
+        if existing_ref:
+            return {
+                "question_id": question_id,
+                "reference_answer_md": existing_ref,
+                "answer_source": question.get("answer_source") or "uploaded",
+                "knowledge_tags": existing_tags,
+                "sources": [],
+            }
+
+        if (
+            not self.llm_router.has_api_key()
+            and self.llm_router._reasoning_fn is None
+            and self.llm_router._completion_fn is None
+        ):
+            raise AppError(
+                422,
+                "API_KEY_REQUIRED",
+                "本题原卷未附带参考答案，请先在「API 设置」中配置 API Key 后由 AI 生成解析",
+            )
+
+        images: list[bytes] = []
+        fig_rels: list[str] = json.loads(question["figure_urls_json"])
+        for rel in fig_rels:
+            path = self.store.resolve_safe_rel_path(rel)
+            if path.exists():
+                images.append(path.read_bytes())
+
+        q_vec = None
+        if self.embedding_client._embed_fn is not None or self.settings.cloud_auth_token:
+            q_vec = self.embedding_client.embed_texts([question["stem_md"]])[0]
+        hits = self.store.search_chunks_hybrid(question["subject_id"], question["stem_md"], q_vec, top_k=3)
+        sources = build_sources(hits)
+        ctx_text = "\n".join(f"[{s['ref_id']}] {s['filename']} P{s['preview_page_no']}: {s['snippet']}" for s in sources)
+
+        subject_label = (subject.get("name") if subject else "") or "本课程"
+        system_prompt = (
+            f"你是中国大学课程《{subject_label}》的助教。请结合题干、题目配图与本校课件，给出清晰准确的参考答案与解题解析，并提炼 2-3 个简短知识点标签。"
+            '请尽量返回 JSON: {"reference_answer_md": "正确答案：...\\n\\n解析：...", "knowledge_tags": ["知识点1", "知识点2"]}'
+        )
+        user_prompt = (
+            f"题型：{question['question_type']}\n"
+            f"题干：{question['stem_md']}\n"
+            f"关联本校课件：\n{ctx_text or '(无)'}"
+        )
+        raw_reply = self.llm_router.complete_reasoning(system_prompt, user_prompt, images=images or None)
+
+        parsed_ref = raw_reply.strip()
+        extra_tags: list[str] = []
+        match = re.search(r"\{.*\}", raw_reply, re.DOTALL)
+        if match:
+            try:
+                data = json.loads(match.group(0))
+                if isinstance(data, dict):
+                    candidate_ref = str(data.get("reference_answer_md") or "").strip()
+                    if candidate_ref:
+                        parsed_ref = candidate_ref
+                    raw_tags = data.get("knowledge_tags")
+                    if isinstance(raw_tags, list):
+                        extra_tags = [str(t).strip() for t in raw_tags if str(t).strip()]
+            except (json.JSONDecodeError, TypeError, ValueError):
+                pass
+
+        if not parsed_ref:
+            parsed_ref = "暂无解析输出，请重试。"
+
+        merged_tags: list[str] = []
+        for tag in [*existing_tags, *extra_tags]:
+            clean = tag.strip()
+            if clean and clean not in merged_tags:
+                merged_tags.append(clean)
+            if len(merged_tags) >= 4:
+                break
+
+        self.store.save_question_explanation(
+            question_id,
+            reference_answer_md=parsed_ref,
+            answer_source="ai_generated",
+            tags=merged_tags,
+        )
+        return {
+            "question_id": question_id,
+            "reference_answer_md": parsed_ref,
+            "answer_source": "ai_generated",
+            "knowledge_tags": merged_tags,
+            "sources": sources,
+        }
+
+    def update_mastery(self, question_id: str, mastery_level: str) -> dict[str, Any]:
+        return self.store.update_question_mastery(question_id, mastery_level)
 
     def submit_answer(
         self,

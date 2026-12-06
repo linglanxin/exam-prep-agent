@@ -82,6 +82,10 @@ class QuestionSubmitPayload(BaseModel):
     offline_local_grade: bool = False
 
 
+class QuestionMasteryPayload(BaseModel):
+    mastery_level: str
+
+
 @router.get("/health")
 def local_health(request: Request) -> dict[str, Any]:
     pub = request.app.state.llm_router.get_public_settings()
@@ -428,3 +432,22 @@ def submit_question_answer(
         answer_image_base64=payload.answer_image_base64,
         offline_local_grade=payload.offline_local_grade,
     )
+
+
+@router.post("/questions/{question_id}/explain")
+def explain_question(question_id: str, request: Request) -> dict[str, Any]:
+    return request.app.state.quiz_service.explain_question(question_id)
+
+
+@router.patch("/questions/{question_id}/mastery")
+def update_question_mastery(
+    question_id: str,
+    payload: QuestionMasteryPayload,
+    request: Request,
+) -> dict[str, Any]:
+    return request.app.state.quiz_service.update_mastery(question_id, payload.mastery_level)
+
+
+@router.delete("/questions/{question_id}")
+def delete_question(question_id: str, request: Request) -> dict[str, Any]:
+    return request.app.state.store.delete_exam_question(question_id)

@@ -9,6 +9,8 @@ interface MarkdownMathProps {
   content: string;
   sources?: CitationSource[];
   onCitationClick?: (source: CitationSource) => void;
+  className?: string;
+  inline?: boolean;
 }
 
 const katexSanitizeSchema = {
@@ -63,16 +65,26 @@ function injectStructuredCitations(text: string, sources: CitationSource[]): str
   });
 }
 
-export function MarkdownMath({ content, sources = [], onCitationClick }: MarkdownMathProps) {
+export function MarkdownMath({
+  content,
+  sources = [],
+  onCitationClick,
+  className = "",
+  inline = false,
+}: MarkdownMathProps) {
   const sourceById = new Map(sources.map((s) => [s.ref_id, s]));
   const safeContent = injectStructuredCitations(sanitizeRawMarkdown(content), sources);
+  const Wrapper = inline ? "span" : "div";
 
   return (
-    <div className="markdown-body text-sm text-slate-800">
+    <Wrapper
+      className={`markdown-body ${inline ? "markdown-inline inline" : "text-sm"} text-inherit ${className}`.trim()}
+    >
       <ReactMarkdown
         remarkPlugins={[remarkMath]}
         rehypePlugins={[rehypeKatex, [rehypeSanitize, katexSanitizeSchema]]}
         components={{
+          ...(inline ? { p: ({ children }) => <span>{children}</span> } : {}),
           a: ({ href, children }) => {
             if (href && href.startsWith("#cite-")) {
               const refId = href.slice("#cite-".length);
@@ -109,6 +121,6 @@ export function MarkdownMath({ content, sources = [], onCitationClick }: Markdow
       >
         {safeContent}
       </ReactMarkdown>
-    </div>
+    </Wrapper>
   );
 }

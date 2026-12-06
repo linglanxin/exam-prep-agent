@@ -500,6 +500,8 @@ All endpoints below require `X-Local-Token`.
           "stem_md": "下列排序算法中，平均时间复杂度为 $O(n \\log n)$ 且不稳定的是（ ）\nA. 归并排序  B. 快速排序  C. 堆排序  D. 插入排序",
           "options": ["A", "B", "C", "D"],
           "figure_urls": ["/local/files/figure/q_01J.../0"],
+          "knowledge_tags": ["数据结构", "第5章 内部排序"],
+          "answer_source": "uploaded",
           "has_cached_answer": true,
           "reference_answer_md": null,
           "last_feedback_md": null,
@@ -510,6 +512,27 @@ All endpoints below require `X-Local-Token`.
     ```
   - `question_type` enum: `"choice"` | `"multi_choice"` | `"fill_blank"` | `"subjective"`
   - `mastery_level` enum: `"unattempted"` | `"wrong"` | `"partial"` | `"mastered"`
+
+- `POST /local/questions/{qid}/explain`
+  - Returns uploaded/cached answer first if present (`answer_source: "uploaded"`); otherwise calls configured LLM reasoning model with local course chunks + cropped figures, caches `reference_answer_md` and `knowledge_tags` to SQLite, and returns `answer_source: "ai_generated"`.
+  - `200 OK`:
+    ```json
+    {
+      "question_id": "q_01J...",
+      "reference_answer_md": "正确答案：B...",
+      "answer_source": "ai_generated",
+      "knowledge_tags": ["数据结构", "内部排序"],
+      "sources": []
+    }
+    ```
+
+- `PATCH /local/questions/{qid}/mastery`
+  - Request: `{ "mastery_level": "mastered" }`
+  - `200 OK`: Updated question row.
+
+- `DELETE /local/questions/{qid}`
+  - Deletes a question and unreferenced cropped figures.
+  - `200 OK`: `{ "deleted": true, "question_id": "q_01J..." }`
 
 - `POST /local/questions/{qid}/submit`
   - Request:

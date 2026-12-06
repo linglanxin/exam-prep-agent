@@ -152,6 +152,7 @@ export function Workspace({ subject, offlineMode, llmSettings }: WorkspaceProps)
   const [activeDivider, setActiveDivider] = useState<"left" | "right" | null>(null);
 
   const workbenchRef = useRef<HTMLDivElement | null>(null);
+  const chatEndRef = useRef<HTMLDivElement | null>(null);
   const resizeCleanupRef = useRef<(() => void) | null>(null);
   const uploadQueueRef = useRef<File[]>([]);
   const uploadWorkerRunningRef = useRef<boolean>(false);
@@ -174,6 +175,10 @@ export function Workspace({ subject, offlineMode, llmSettings }: WorkspaceProps)
   useEffect(() => {
     activeMaterialIdRef.current = activeMaterial?.material_id ?? null;
   }, [activeMaterial]);
+
+  useEffect(() => {
+    chatEndRef.current?.scrollIntoView?.({ behavior: "smooth", block: "end" });
+  }, [messages.length]);
 
   async function refreshMaterials() {
     try {
@@ -1079,7 +1084,7 @@ export function Workspace({ subject, offlineMode, llmSettings }: WorkspaceProps)
               className={`rounded-xl p-3.5 ${
                 msg.role === "user"
                   ? "ml-10 bg-indigo-600 text-sm text-white"
-                  : "mr-4 border border-slate-200 bg-slate-50/70"
+                  : "mr-4 border border-slate-200 bg-slate-50/70 text-slate-800"
               }`}
             >
               {msg.role === "user" ? (
@@ -1144,6 +1149,7 @@ export function Workspace({ subject, offlineMode, llmSettings }: WorkspaceProps)
               </pre>
             </div>
           )}
+          <div ref={chatEndRef} />
         </div>
 
         <form onSubmit={handleSendChat} className="border-t border-slate-200 p-3">
@@ -1164,6 +1170,12 @@ export function Workspace({ subject, offlineMode, llmSettings }: WorkspaceProps)
             rows={3}
             value={query}
             onPaste={handlePaste}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                e.preventDefault();
+                void handleSendChat(e as unknown as FormEvent);
+              }
+            }}
             onChange={(e) => setQuery(e.target.value)}
             placeholder={
               offlineMode
