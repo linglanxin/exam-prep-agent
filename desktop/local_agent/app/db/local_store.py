@@ -461,13 +461,23 @@ class LocalStore:
             ).fetchall()
             return [dict(r) for r in rows]
 
-    def update_material(self, material_id: str, category: str | None, chapter_id: str | None) -> dict[str, Any]:
+    def update_material(
+        self,
+        material_id: str,
+        category: str | None,
+        chapter_id: str | None,
+        *,
+        clear_chapter: bool = False,
+    ) -> dict[str, Any]:
         with self._lock:
             current = self.get_material(material_id)
             if not current:
                 raise AppError(404, "NOT_FOUND", "资料不存在")
             new_cat = category if category is not None else current["category"]
-            new_ch = chapter_id if chapter_id is not None else current["chapter_id"]
+            if clear_chapter:
+                new_ch = None
+            else:
+                new_ch = chapter_id if chapter_id is not None else current["chapter_id"]
             self._conn.execute(
                 "UPDATE materials SET category = ?, chapter_id = ? WHERE material_id = ?",
                 (new_cat, new_ch, material_id),

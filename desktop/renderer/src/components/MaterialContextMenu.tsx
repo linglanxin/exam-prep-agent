@@ -1,6 +1,6 @@
-import { Check, ChevronRight, ExternalLink, Eye, FolderEdit, RefreshCw, Trash2 } from "lucide-react";
+import { Check, ChevronRight, ExternalLink, Eye, FolderEdit, GitBranch, RefreshCw, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import type { MaterialCategory, MaterialItem } from "@/lib/types";
+import type { ChapterItem, MaterialCategory, MaterialItem } from "@/lib/types";
 
 export const ORDERED_CATEGORIES: { value: MaterialCategory; label: string }[] = [
   { value: "textbook", label: "教材" },
@@ -16,29 +16,34 @@ export function normalizeDisplayCategory(cat: MaterialCategory): MaterialCategor
 
 interface MaterialContextMenuProps {
   material: MaterialItem;
+  chapters?: ChapterItem[];
   x: number;
   y: number;
   onClose: () => void;
   onPreview: (material: MaterialItem) => void;
   onOpenRaw: (material: MaterialItem) => void;
   onChangeCategory: (material: MaterialItem, category: MaterialCategory) => void;
+  onChangeChapter?: (material: MaterialItem, chapterId: string | null) => void;
   onRegeneratePreview: (material: MaterialItem) => void;
   onRequestDelete: (material: MaterialItem) => void;
 }
 
 export function MaterialContextMenu({
   material,
+  chapters = [],
   x,
   y,
   onClose,
   onPreview,
   onOpenRaw,
   onChangeCategory,
+  onChangeChapter,
   onRegeneratePreview,
   onRequestDelete,
 }: MaterialContextMenuProps) {
   const menuRef = useRef<HTMLDivElement | null>(null);
   const [submenuOpen, setSubmenuOpen] = useState(false);
+  const [chapterSubmenuOpen, setChapterSubmenuOpen] = useState(false);
 
   useEffect(() => {
     const handleMouseDown = (ev: MouseEvent) => {
@@ -110,7 +115,10 @@ export function MaterialContextMenu({
 
       <div
         className="relative"
-        onMouseEnter={() => setSubmenuOpen(true)}
+        onMouseEnter={() => {
+          setSubmenuOpen(true);
+          setChapterSubmenuOpen(false);
+        }}
         onMouseLeave={() => setSubmenuOpen(false)}
       >
         <button
@@ -119,7 +127,10 @@ export function MaterialContextMenu({
           aria-haspopup="menu"
           aria-expanded={submenuOpen}
           data-testid="ctx-category-trigger"
-          onClick={() => setSubmenuOpen((prev) => !prev)}
+          onClick={() => {
+            setSubmenuOpen((prev) => !prev);
+            setChapterSubmenuOpen(false);
+          }}
           className="flex w-full items-center justify-between px-3 py-1.5 text-left hover:bg-slate-100"
         >
           <span className="inline-flex items-center gap-2">
@@ -161,6 +172,82 @@ export function MaterialContextMenu({
           </div>
         )}
       </div>
+
+      {chapters.length > 0 && onChangeChapter && (
+        <div
+          className="relative"
+          onMouseEnter={() => {
+            setChapterSubmenuOpen(true);
+            setSubmenuOpen(false);
+          }}
+          onMouseLeave={() => setChapterSubmenuOpen(false)}
+        >
+          <button
+            type="button"
+            role="menuitem"
+            aria-haspopup="menu"
+            aria-expanded={chapterSubmenuOpen}
+            data-testid="ctx-chapter-trigger"
+            onClick={() => {
+              setChapterSubmenuOpen((prev) => !prev);
+              setSubmenuOpen(false);
+            }}
+            className="flex w-full items-center justify-between px-3 py-1.5 text-left hover:bg-slate-100"
+          >
+            <span className="inline-flex items-center gap-2">
+              <GitBranch className="h-3.5 w-3.5 text-slate-500" />
+              挂载到章节
+            </span>
+            <ChevronRight className="h-3.5 w-3.5 text-slate-400" />
+          </button>
+
+          {chapterSubmenuOpen && (
+            <div
+              role="menu"
+              data-testid="ctx-chapter-submenu"
+              className={`absolute top-0 z-50 max-h-56 w-44 overflow-y-auto rounded-lg border border-slate-200 bg-white py-1 shadow-lg ${
+                flipSubmenuLeft ? "right-full mr-1" : "left-full ml-1"
+              }`}
+            >
+              {chapters.map((ch) => {
+                const active = material.chapter_id === ch.chapter_id;
+                return (
+                  <button
+                    key={ch.chapter_id}
+                    type="button"
+                    role="menuitem"
+                    data-testid={`ctx-chapter-opt-${ch.chapter_id}`}
+                    onClick={() => {
+                      onChangeChapter(material, ch.chapter_id);
+                      onClose();
+                    }}
+                    className={`flex w-full items-center justify-between gap-2 px-3 py-1.5 text-left hover:bg-indigo-50 ${
+                      active ? "font-semibold text-indigo-700" : "text-slate-700"
+                    }`}
+                  >
+                    <span className="truncate">{ch.title}</span>
+                    {active && <Check className="h-3.5 w-3.5 shrink-0 text-indigo-600" />}
+                  </button>
+                );
+              })}
+              <div className="my-1 border-t border-slate-100" />
+              <button
+                type="button"
+                role="menuitem"
+                data-testid="ctx-chapter-opt-none"
+                onClick={() => {
+                  onChangeChapter(material, null);
+                  onClose();
+                }}
+                className="flex w-full items-center justify-between px-3 py-1.5 text-left text-slate-500 hover:bg-slate-50"
+              >
+                <span>取消章节关联</span>
+                {!material.chapter_id && <Check className="h-3.5 w-3.5 text-slate-500" />}
+              </button>
+            </div>
+          )}
+        </div>
+      )}
 
       <button
         type="button"

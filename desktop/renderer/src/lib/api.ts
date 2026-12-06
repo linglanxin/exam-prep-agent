@@ -288,6 +288,10 @@ export const api = {
       { method: "POST", body: form }
     );
   },
+  listChapters: (subjectId: string) =>
+    localRequest<{ subject_id: string; chapters: ChapterItem[] }>(
+      `/local/subjects/${subjectId}/chapters`
+    ),
   induceChapters: (subjectId: string) =>
     localRequest<{ subject_id: string; chapters: ChapterItem[] }>(
       `/local/subjects/${subjectId}/chapters/induce`,

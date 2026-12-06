@@ -381,6 +381,9 @@ All endpoints below require `X-Local-Token`.
     ```
   - When public TOC is unavailable: returns `needs_toc_fallback: true` and `chapters: []`.
 
+- `GET /local/subjects/{id}/chapters`
+  - `200 OK`: `{ "subject_id": "sub_01J...", "chapters": [{ "chapter_id": "ch_01J...", "title": "第1章 绪论", "order_no": 1, "parent_id": null }] }`
+
 - `POST /local/subjects/{id}/chapters/from-photo` (`multipart/form-data`, field `images` one or more TOC page photos)
   - `200 OK`: `{ "subject_id": "sub_01J...", "chapters": [{ "chapter_id": "ch_01J...", "title": "第1章 绪论", "order_no": 1, "parent_id": null }] }`
 

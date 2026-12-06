@@ -154,6 +154,14 @@ async def chapters_from_photo(
     return {"subject_id": subject_id, "chapters": saved}
 
 
+@router.get("/subjects/{subject_id}/chapters")
+def list_subject_chapters(subject_id: str, request: Request) -> dict[str, Any]:
+    store = request.app.state.store
+    if not store.get_subject(subject_id):
+        raise AppError(404, "NOT_FOUND", "学科不存在")
+    return {"subject_id": subject_id, "chapters": store.list_chapters(subject_id)}
+
+
 @router.post("/subjects/{subject_id}/chapters/induce")
 def induce_chapters(subject_id: str, request: Request) -> dict[str, Any]:
     store = request.app.state.store
@@ -164,6 +172,19 @@ def induce_chapters(subject_id: str, request: Request) -> dict[str, Any]:
     chunks = store.list_chunks_for_subject(subject_id)
     induced = request.app.state.llm_router.induce_chapters(subject["name"], materials, chunks)
     saved = store.replace_chapters(subject_id, induced)
+    # Auto-link unassigned materials to matching induced chapter titles so tree nodes immediately show files.
+    for m in materials:
+        if m.get("chapter_id"):
+            continue
+        stem = Path(str(m.get("filename") or "")).stem.lower()
+        fname = str(m.get("filename") or "").lower()
+        for ch in saved:
+            ch_title = str(ch.get("title") or "").strip().lower()
+            if not ch_title:
+                continue
+            if ch_title in fname or stem in ch_title:
+                store.update_material(m["material_id"], None, ch["chapter_id"])
+                break
     return {"subject_id": subject_id, "chapters": saved}
 
 
@@ -272,7 +293,13 @@ def list_materials(subject_id: str, request: Request) -> dict[str, Any]:
 def patch_material(material_id: str, payload: UpdateMaterialPayload, request: Request) -> dict[str, Any]:
     if payload.category is not None and payload.category not in VALID_CATEGORIES:
         raise AppError(400, "INVALID_REQUEST", f"非法分类: {payload.category}")
-    return request.app.state.store.update_material(material_id, payload.category, payload.chapter_id)
+    clear_chapter = "chapter_id" in payload.model_fields_set and payload.chapter_id is None
+    return request.app.state.store.update_material(
+        material_id,
+        payload.category,
+        payload.chapter_id,
+        clear_chapter=clear_chapter,
+    )
 
 
 @router.delete("/materials/{material_id}")
