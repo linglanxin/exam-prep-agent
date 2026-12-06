@@ -401,6 +401,22 @@ ipcMain.handle("material:open-raw", async (_event, rawRelPath: string) => {
   return { ok: errMsg === "", error: errMsg || undefined };
 });
 
+ipcMain.handle("shell:open-external", async (_event, rawUrl: string) => {
+  if (typeof rawUrl !== "string" || !rawUrl.trim()) {
+    return { ok: false, error: "链接地址为空" };
+  }
+  try {
+    const parsed = new URL(rawUrl.trim());
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+      return { ok: false, error: "仅支持打开 HTTP/HTTPS 公开网页链接" };
+    }
+    await shell.openExternal(parsed.toString());
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : "打开外部链接失败" };
+  }
+});
+
 ipcMain.handle("session:save", (_event, session: Omit<CachedSession, "cachedAt">) => {
   saveSessionCache(session);
   return { ok: true };

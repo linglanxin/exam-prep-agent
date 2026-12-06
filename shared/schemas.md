@@ -534,6 +534,14 @@ All endpoints below require `X-Local-Token`.
   - Deletes a question and unreferenced cropped figures.
   - `200 OK`: `{ "deleted": true, "question_id": "q_01J..." }`
 
+### 5.6 Local Bilibili Free Video Hub (Zero Cloud Server Impact)
+
+- `GET /local/subjects/{id}/videos/overview`
+  - Returns curated UP主 list and 3 sections (`full_course`, `exam_sprint`, `micro_topics`) combining curated subject knowledge points with local chapter titles & question tags.
+- `POST /local/subjects/{id}/videos/search`
+  - Request: `{ "section": "full_course|exam_sprint|micro_topic", "topic": "无穷小量的比较", "query": null, "refresh": false }`
+  - Executes **Plan B** (local HTTP fetch to Bilibili public search API, filters paid `/cheese/` items, optional `deepseek-flash` reranking of real candidates only, 7-day SQLite cache) and automatically degrades to **Plan A** (`mode: "plan_a_fallback"` with click-ordered Bilibili search URLs) upon HTTP 412/403/429 or network block.
+
 - `POST /local/questions/{qid}/submit`
   - Request:
     ```json

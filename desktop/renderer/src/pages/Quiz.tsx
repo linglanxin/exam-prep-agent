@@ -13,6 +13,7 @@ import {
   Moon,
   PanelLeftClose,
   PanelLeftOpen,
+  PlayCircle,
   RotateCcw,
   Sparkles,
   SquareCheck,
@@ -31,6 +32,7 @@ import type { ChapterItem, CitationSource, QuizQuestion, SubjectItem } from "@/l
 interface QuizProps {
   subject: SubjectItem;
   offlineMode: boolean;
+  onOpenVideoTopic?: (topic: string) => void;
 }
 
 type QuizTheme = "light" | "sepia" | "dark";
@@ -285,7 +287,7 @@ function AuthenticatedFigure({ path, onZoom }: { path: string; onZoom?: (url: st
   );
 }
 
-export function Quiz({ subject, offlineMode }: QuizProps) {
+export function Quiz({ subject, offlineMode, onOpenVideoTopic }: QuizProps) {
   const [questions, setQuestions] = useState<QuizQuestion[]>([]);
   const [chapters, setChapters] = useState<ChapterItem[]>(subject.chapters || []);
   const [loadingQuestions, setLoadingQuestions] = useState<boolean>(true);
@@ -653,15 +655,30 @@ export function Quiz({ subject, offlineMode }: QuizProps) {
             data-testid={`quiz-tags-${q.question_id}`}
             className="mb-4 flex flex-wrap items-center justify-end gap-2"
           >
-            {tags.map((tag) => (
-              <span
-                key={tag}
-                className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-medium ${palette.tagPill}`}
-              >
-                <Tag className="h-3 w-3" />
-                {tag}
-              </span>
-            ))}
+            {tags.map((tag, idx) =>
+              onOpenVideoTopic ? (
+                <button
+                  key={tag}
+                  type="button"
+                  data-testid={`quiz-tag-video-${q.question_id}-${idx}`}
+                  title={`点击查找「${tag}」的 B 站免费讲课视频`}
+                  onClick={() => onOpenVideoTopic(tag)}
+                  className={`group inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-medium transition hover:opacity-90 ${palette.tagPill}`}
+                >
+                  <Tag className="h-3 w-3" />
+                  <span>{tag}</span>
+                  <PlayCircle className="h-3 w-3 opacity-80 group-hover:opacity-100" />
+                </button>
+              ) : (
+                <span
+                  key={tag}
+                  className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-medium ${palette.tagPill}`}
+                >
+                  <Tag className="h-3 w-3" />
+                  {tag}
+                </span>
+              )
+            )}
           </div>
 
           {/* Choice Questions: Vertical Full-Width Option Rows with Left Radio Circle & Bold Amber Letter */}

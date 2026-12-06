@@ -1,4 +1,4 @@
-import { BookOpen, ClipboardList, Columns3, LogOut, Settings as SettingsIcon, Shield } from "lucide-react";
+import { BookOpen, ClipboardList, Columns3, LogOut, PlayCircle, Settings as SettingsIcon, Shield } from "lucide-react";
 import { useEffect, useState } from "react";
 import { ApiKeyBanner } from "./components/ApiKeyBanner";
 import { OfflineBanner } from "./components/OfflineBanner";
@@ -9,9 +9,10 @@ import { Login } from "./pages/Login";
 import { Quiz } from "./pages/Quiz";
 import { Settings } from "./pages/Settings";
 import { Subjects } from "./pages/Subjects";
+import { VideoHub, type VideoLaunchRequest } from "./pages/VideoHub";
 import { Workspace } from "./pages/Workspace";
 
-type NavPage = "subjects" | "workspace" | "quiz" | "settings" | "admin";
+type NavPage = "subjects" | "workspace" | "quiz" | "videos" | "settings" | "admin";
 
 export function App() {
   const [booting, setBooting] = useState(true);
@@ -20,6 +21,7 @@ export function App() {
   const [page, setPage] = useState<NavPage>("subjects");
   const [activeSubject, setActiveSubject] = useState<SubjectItem | null>(null);
   const [llmSettings, setLlmSettings] = useState<LLMSettings | null>(null);
+  const [videoLaunchRequest, setVideoLaunchRequest] = useState<VideoLaunchRequest | null>(null);
 
   async function refreshLLMSettings() {
     try {
@@ -123,6 +125,18 @@ export function App() {
             </button>
             <button
               type="button"
+              data-testid="nav-videos-btn"
+              disabled={!activeSubject}
+              onClick={() => setPage("videos")}
+              className={`inline-flex items-center gap-1 rounded-md px-3 py-1.5 disabled:opacity-40 ${
+                page === "videos" ? "bg-pink-50 text-pink-700" : "text-slate-600 hover:bg-slate-100"
+              }`}
+            >
+              <PlayCircle className="h-3.5 w-3.5" />
+              B站网课
+            </button>
+            <button
+              type="button"
               onClick={() => setPage("settings")}
               className={`inline-flex items-center gap-1 rounded-md px-3 py-1.5 ${
                 page === "settings" ? "bg-indigo-50 text-indigo-700" : "text-slate-600 hover:bg-slate-100"
@@ -177,7 +191,19 @@ export function App() {
         {page === "workspace" && activeSubject && (
           <Workspace subject={activeSubject} offlineMode={offlineMode} llmSettings={llmSettings} />
         )}
-        {page === "quiz" && activeSubject && <Quiz subject={activeSubject} offlineMode={offlineMode} />}
+        {page === "quiz" && activeSubject && (
+          <Quiz
+            subject={activeSubject}
+            offlineMode={offlineMode}
+            onOpenVideoTopic={(topic) => {
+              setVideoLaunchRequest({ section: "micro_topic", topic, nonce: Date.now() });
+              setPage("videos");
+            }}
+          />
+        )}
+        {page === "videos" && activeSubject && (
+          <VideoHub subject={activeSubject} offlineMode={offlineMode} launchRequest={videoLaunchRequest} />
+        )}
         {page === "settings" && (
           <Settings
             offlineMode={offlineMode}

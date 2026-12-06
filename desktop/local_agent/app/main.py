@@ -14,6 +14,7 @@ from app.core.config import Settings
 from app.core.crypto import SecretBox
 from app.core.errors import register_exception_handlers
 from app.db.local_store import LocalStore
+from app.services.bilibili_service import BilibiliVideoService
 from app.services.converter import PDFFallbackFn, PreviewConverter
 from app.services.embedding_client import EmbeddingClient, EmbeddingFn
 from app.services.ingestion_pipeline import IngestionPipeline
@@ -38,6 +39,7 @@ def create_app(
     llm_completion_fn: Callable[[LLMRuntimeConfig, str, str, list[bytes] | None], str] | None = None,
     llm_reasoning_fn: Callable[[LLMRuntimeConfig, str, str, list[bytes] | None], str] | None = None,
     web_search_fn: Callable[[LLMRuntimeConfig, str], list[dict[str, str]]] | None = None,
+    bilibili_transport: httpx.BaseTransport | None = None,
 ) -> FastAPI:
     cfg = settings or Settings.from_env()
     store = LocalStore(cfg.data_dir)
@@ -65,6 +67,11 @@ def create_app(
         settings=cfg,
         llm_router=llm_router,
         embedding_client=embedding_client,
+    )
+    bilibili_service = BilibiliVideoService(
+        store=store,
+        llm_router=llm_router,
+        transport=bilibili_transport,
     )
     pipeline = IngestionPipeline(
         store=store,
@@ -95,6 +102,7 @@ def create_app(
     app.state.question_splitter = question_splitter
     app.state.tutor_agent = tutor_agent
     app.state.quiz_service = quiz_service
+    app.state.bilibili_service = bilibili_service
     app.state.pipeline = pipeline
 
     register_exception_handlers(app)

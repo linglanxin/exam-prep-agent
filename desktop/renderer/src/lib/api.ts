@@ -1,5 +1,7 @@
 import type {
   ApiErrorPayload,
+  BilibiliOverviewResponse,
+  BilibiliSearchResponse,
   ChapterItem,
   ChatResponse,
   DesktopSession,
@@ -15,6 +17,7 @@ import type {
   RuntimeConfig,
   SubjectItem,
   SystemStatus,
+  VideoSectionType,
 } from "./types";
 
 const SESSION_STORAGE_KEY = "exam_prep_cached_session_v1";
@@ -385,4 +388,22 @@ export const api = {
     localRequest<{ deleted: boolean; question_id: string }>(`/local/questions/${questionId}`, {
       method: "DELETE",
     }),
+  getVideoOverview: (subjectId: string) =>
+    localRequest<BilibiliOverviewResponse>(`/local/subjects/${subjectId}/videos/overview`),
+  searchVideos: (
+    subjectId: string,
+    payload: { section: VideoSectionType; topic?: string; query?: string; refresh?: boolean }
+  ) =>
+    localRequest<BilibiliSearchResponse>(`/local/subjects/${subjectId}/videos/search`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
 };
+
+export async function openExternalUrl(url: string): Promise<void> {
+  if (window.desktopBridge?.openExternalUrl) {
+    const res = await window.desktopBridge.openExternalUrl(url);
+    if (res?.ok) return;
+  }
+  window.open(url, "_blank", "noopener,noreferrer");
+}

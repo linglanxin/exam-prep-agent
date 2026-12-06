@@ -164,6 +164,65 @@ export interface QuizSubmitResponse {
   sources: CitationSource[];
 }
 
+export type VideoSectionType = "full_course" | "exam_sprint" | "micro_topic";
+
+export interface BilibiliUPRecommendation {
+  name: string;
+  style: string;
+  badge: string;
+}
+
+export interface BilibiliPresetItem {
+  label: string;
+  query: string;
+  preferred_up: string;
+  search_url: string;
+}
+
+export interface BilibiliMicroTopicItem {
+  topic: string;
+  source: "question" | "chapter" | "builtin";
+  search_url: string;
+}
+
+export interface BilibiliOverviewResponse {
+  subject_id: string;
+  subject_name: string;
+  matched_profile_key: string;
+  matched_profile_name: string;
+  recommended_ups: BilibiliUPRecommendation[];
+  sections: {
+    full_course: { title: string; description: string; presets: BilibiliPresetItem[] };
+    exam_sprint: { title: string; description: string; presets: BilibiliPresetItem[] };
+    micro_topics: { title: string; description: string; topics: BilibiliMicroTopicItem[] };
+  };
+}
+
+export interface BilibiliVideoItem {
+  bvid: string;
+  title: string;
+  url: string;
+  author: string;
+  duration: string;
+  play: number;
+  description: string;
+  is_free: boolean;
+  is_search_link: boolean;
+  reason: string;
+}
+
+export interface BilibiliSearchResponse {
+  subject_id: string;
+  section: VideoSectionType;
+  topic: string;
+  query: string;
+  mode: "plan_b_live" | "plan_a_fallback";
+  cached: boolean;
+  search_url: string;
+  fallback_reason: string | null;
+  videos: BilibiliVideoItem[];
+}
+
 declare global {
   interface Window {
     desktopBridge?: {
@@ -172,6 +231,7 @@ declare global {
       loadCachedSession: () => Promise<DesktopSession | null>;
       clearSession: () => Promise<{ ok: boolean }>;
       openMaterialRawFile?: (rawRelPath: string) => Promise<{ ok: boolean; error?: string }>;
+      openExternalUrl?: (url: string) => Promise<{ ok: boolean; error?: string }>;
     };
   }
 }
