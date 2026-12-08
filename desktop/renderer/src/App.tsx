@@ -1,4 +1,14 @@
-import { BookOpen, ClipboardList, Columns3, LogOut, PlayCircle, Settings as SettingsIcon, Shield } from "lucide-react";
+import {
+  BookOpen,
+  Columns3,
+  GraduationCap,
+  LayoutGrid,
+  ListChecks,
+  LogOut,
+  PlayCircle,
+  Settings2,
+  ShieldCheck,
+} from "lucide-react";
 import { useEffect, useState } from "react";
 import { ApiKeyBanner } from "./components/ApiKeyBanner";
 import { OfflineBanner } from "./components/OfflineBanner";
@@ -22,6 +32,7 @@ export function App() {
   const [activeSubject, setActiveSubject] = useState<SubjectItem | null>(null);
   const [llmSettings, setLlmSettings] = useState<LLMSettings | null>(null);
   const [videoLaunchRequest, setVideoLaunchRequest] = useState<VideoLaunchRequest | null>(null);
+  const [apiBannerDismissed, setApiBannerDismissed] = useState(false);
 
   async function refreshLLMSettings() {
     try {
@@ -62,13 +73,17 @@ export function App() {
     setSession(null);
     setOfflineMode(false);
     setActiveSubject(null);
+    setApiBannerDismissed(false);
     setPage("subjects");
   }
 
   if (booting) {
     return (
-      <div className="flex h-screen items-center justify-center bg-slate-50 text-sm text-slate-500">
-        正在初始化本地工作台...
+      <div className="flex h-screen flex-col items-center justify-center gap-3 bg-canvas text-ink-600">
+        <div className="grid h-10 w-10 place-items-center rounded-lg bg-clay-500 text-paper shadow-card">
+          <GraduationCap className="h-5 w-5" />
+        </div>
+        <span className="font-serif text-sm text-ink-700">正在初始化本地工作台...</span>
       </div>
     );
   }
@@ -79,93 +94,154 @@ export function App() {
         onAuthenticated={(newSession) => {
           setSession(newSession);
           setOfflineMode(false);
+          setApiBannerDismissed(false);
           void refreshLLMSettings();
         }}
       />
     );
   }
 
+  const userInitial = (session.user.email || "U").trim().charAt(0).toUpperCase();
+
+  const navTabBase =
+    "relative inline-flex h-[56px] items-center gap-1.5 px-3 text-[13.5px] whitespace-nowrap transition duration-150 ease-soft disabled:cursor-not-allowed disabled:opacity-40";
+
   return (
-    <div className="flex min-h-screen flex-col bg-slate-50">
-      <header className="flex h-[52px] items-center justify-between border-b border-slate-200 bg-white px-5">
-        <div className="flex items-center gap-6">
-          <div className="flex items-center gap-2 font-bold text-slate-900">
-            <BookOpen className="h-4 w-4 text-indigo-600" />
-            <span className="text-sm">期末复习 AI 助教</span>
+    <div className="flex h-screen flex-col overflow-hidden bg-canvas">
+      <header className="flex h-[56px] shrink-0 items-center justify-between gap-4 border-b border-line bg-paper/90 px-4 backdrop-blur">
+        <div className="flex min-w-0 items-center gap-5">
+          <div className="flex shrink-0 items-center gap-2.5">
+            <div className="grid h-7 w-7 place-items-center rounded-md bg-clay-500 text-paper shadow-card">
+              <GraduationCap className="h-4 w-4" />
+            </div>
+            <span className="font-serif text-[15px] font-semibold tracking-tight text-ink-900">
+              期末复习 AI 助教
+            </span>
           </div>
-          <nav className="flex items-center gap-1 text-xs font-medium">
+
+          <nav className="flex items-center gap-0.5">
             <button
               type="button"
               onClick={() => setPage("subjects")}
-              className={`rounded-md px-3 py-1.5 ${page === "subjects" ? "bg-indigo-50 text-indigo-700" : "text-slate-600 hover:bg-slate-100"}`}
+              className={`${navTabBase} ${
+                page === "subjects" ? "font-medium text-ink-900" : "text-ink-500 hover:text-ink-900"
+              }`}
             >
+              <LayoutGrid className="h-[15px] w-[15px]" />
               学科广场
+              {page === "subjects" && (
+                <span className="absolute inset-x-3 bottom-0 h-[2px] rounded-full bg-clay-500" />
+              )}
             </button>
+
             <button
               type="button"
               disabled={!activeSubject}
               onClick={() => setPage("workspace")}
-              className={`inline-flex items-center gap-1 rounded-md px-3 py-1.5 disabled:opacity-40 ${
-                page === "workspace" ? "bg-indigo-50 text-indigo-700" : "text-slate-600 hover:bg-slate-100"
+              className={`${navTabBase} ${
+                page === "workspace" ? "font-medium text-ink-900" : "text-ink-500 hover:text-ink-900"
               }`}
             >
-              <Columns3 className="h-3.5 w-3.5" />
+              <Columns3 className="h-[15px] w-[15px]" />
               三栏工作台
+              {page === "workspace" && (
+                <span className="absolute inset-x-3 bottom-0 h-[2px] rounded-full bg-clay-500" />
+              )}
             </button>
+
             <button
               type="button"
               disabled={!activeSubject}
               onClick={() => setPage("quiz")}
-              className={`inline-flex items-center gap-1 rounded-md px-3 py-1.5 disabled:opacity-40 ${
-                page === "quiz" ? "bg-indigo-50 text-indigo-700" : "text-slate-600 hover:bg-slate-100"
+              className={`${navTabBase} ${
+                page === "quiz" ? "font-medium text-ink-900" : "text-ink-500 hover:text-ink-900"
               }`}
             >
-              <ClipboardList className="h-3.5 w-3.5" />
+              <ListChecks className="h-[15px] w-[15px]" />
               防剧透刷题
+              {page === "quiz" && (
+                <span className="absolute inset-x-3 bottom-0 h-[2px] rounded-full bg-clay-500" />
+              )}
             </button>
+
             <button
               type="button"
               data-testid="nav-videos-btn"
               disabled={!activeSubject}
               onClick={() => setPage("videos")}
-              className={`inline-flex items-center gap-1 rounded-md px-3 py-1.5 disabled:opacity-40 ${
-                page === "videos" ? "bg-pink-50 text-pink-700" : "text-slate-600 hover:bg-slate-100"
+              className={`${navTabBase} ${
+                page === "videos" ? "font-medium text-coral-600" : "text-ink-500 hover:text-coral-600"
               }`}
             >
-              <PlayCircle className="h-3.5 w-3.5" />
+              <PlayCircle className="h-[15px] w-[15px]" />
               B站网课
+              {page === "videos" && (
+                <span className="absolute inset-x-3 bottom-0 h-[2px] rounded-full bg-coral-500" />
+              )}
             </button>
+
             <button
               type="button"
               onClick={() => setPage("settings")}
-              className={`inline-flex items-center gap-1 rounded-md px-3 py-1.5 ${
-                page === "settings" ? "bg-indigo-50 text-indigo-700" : "text-slate-600 hover:bg-slate-100"
+              className={`${navTabBase} ${
+                page === "settings" ? "font-medium text-ink-900" : "text-ink-500 hover:text-ink-900"
               }`}
             >
-              <SettingsIcon className="h-3.5 w-3.5" />
+              <Settings2 className="h-[15px] w-[15px]" />
               API 设置
+              {page === "settings" && (
+                <span className="absolute inset-x-3 bottom-0 h-[2px] rounded-full bg-clay-500" />
+              )}
             </button>
+
             {session.user.role === "admin" && !offlineMode && (
               <button
                 type="button"
                 onClick={() => setPage("admin")}
-                className={`inline-flex items-center gap-1 rounded-md px-3 py-1.5 ${
-                  page === "admin" ? "bg-indigo-50 text-indigo-700" : "text-slate-600 hover:bg-slate-100"
+                className={`${navTabBase} ${
+                  page === "admin" ? "font-medium text-ink-900" : "text-ink-500 hover:text-ink-900"
                 }`}
               >
-                <Shield className="h-3.5 w-3.5" />
+                <ShieldCheck className="h-[15px] w-[15px]" />
                 管理员控制台
+                {page === "admin" && (
+                  <span className="absolute inset-x-3 bottom-0 h-[2px] rounded-full bg-clay-500" />
+                )}
               </button>
             )}
           </nav>
         </div>
 
-        <div className="flex items-center gap-3 text-xs text-slate-600">
-          <span>{session.user.email}</span>
+        <div className="flex shrink-0 items-center gap-2.5">
+          {activeSubject && (
+            <button
+              type="button"
+              onClick={() => setPage("workspace")}
+              title={`当前学科：${activeSubject.name}`}
+              className="hidden max-w-[180px] items-center gap-1.5 rounded-full border border-clay-200 bg-clay-50 px-2.5 py-1 text-xs font-medium text-clay-700 transition hover:border-clay-300 hover:bg-clay-100/70 xl:inline-flex"
+            >
+              <BookOpen className="h-3.5 w-3.5 shrink-0 text-clay-500" />
+              <span className="truncate">{activeSubject.name}</span>
+            </button>
+          )}
+
+          <div className="flex items-center gap-2 rounded-full border border-line bg-raised py-1 pl-1 pr-3">
+            <div className="relative grid h-7 w-7 place-items-center rounded-full bg-clay-100 text-xs font-semibold text-clay-700">
+              {userInitial}
+              <span
+                title={offlineMode ? "离线只读模式" : "云端已连接"}
+                className={`absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full ring-2 ring-paper ${
+                  offlineMode ? "bg-ochre-500" : "bg-sage-500"
+                }`}
+              />
+            </div>
+            <span className="max-w-[160px] truncate text-xs text-ink-700">{session.user.email}</span>
+          </div>
+
           <button
             type="button"
             onClick={() => void handleLogout()}
-            className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2.5 py-1 text-slate-700 hover:bg-slate-50"
+            className="btn-secondary btn-sm px-2.5 text-xs text-ink-700"
           >
             <LogOut className="h-3.5 w-3.5" />
             退出
@@ -174,11 +250,14 @@ export function App() {
       </header>
 
       {offlineMode && <OfflineBanner onRetryOnline={() => void handleRetryOnline()} />}
-      {!offlineMode && llmSettings && !llmSettings.has_api_key && (
-        <ApiKeyBanner onOpenSettings={() => setPage("settings")} />
+      {!offlineMode && llmSettings && !llmSettings.has_api_key && !apiBannerDismissed && (
+        <ApiKeyBanner
+          onOpenSettings={() => setPage("settings")}
+          onDismiss={() => setApiBannerDismissed(true)}
+        />
       )}
 
-      <main className="flex-1">
+      <main className="min-h-0 flex-1 overflow-auto">
         {page === "subjects" && (
           <Subjects
             offlineMode={offlineMode}

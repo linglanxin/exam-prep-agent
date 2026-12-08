@@ -68,13 +68,13 @@ export function MaterialContextMenu({
     };
   }, [onClose]);
 
-  const menuWidth = 200;
-  const menuHeight = 220;
+  const menuWidth = 208;
+  const menuHeight = 232;
   const vw = typeof window !== "undefined" ? window.innerWidth : 1280;
   const vh = typeof window !== "undefined" ? window.innerHeight : 800;
   const left = Math.max(8, Math.min(x, vw - menuWidth - 8));
   const top = Math.max(8, Math.min(y, vh - menuHeight - 8));
-  const flipSubmenuLeft = left + menuWidth + 140 > vw;
+  const flipSubmenuLeft = left + menuWidth + 144 > vw;
   const currentCat = normalizeDisplayCategory(material.category);
 
   return (
@@ -83,7 +83,7 @@ export function MaterialContextMenu({
       role="menu"
       data-testid="material-context-menu"
       style={{ left, top }}
-      className="fixed z-50 w-[200px] rounded-lg border border-slate-200 bg-white py-1 text-xs text-slate-700 shadow-lg"
+      className="card fixed z-50 w-[208px] py-1 text-[13px] text-ink-800 shadow-float"
     >
       <button
         type="button"
@@ -93,9 +93,9 @@ export function MaterialContextMenu({
           onPreview(material);
           onClose();
         }}
-        className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-slate-100"
+        className="flex h-8 w-full items-center gap-2 px-3 text-left text-ink-700 transition hover:bg-sunken hover:text-ink-900"
       >
-        <Eye className="h-3.5 w-3.5 text-slate-500" />
+        <Eye className="h-3.5 w-3.5 text-ink-400" />
         在中间栏预览
       </button>
 
@@ -107,9 +107,9 @@ export function MaterialContextMenu({
           onOpenRaw(material);
           onClose();
         }}
-        className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-slate-100"
+        className="flex h-8 w-full items-center gap-2 px-3 text-left text-ink-700 transition hover:bg-sunken hover:text-ink-900"
       >
-        <ExternalLink className="h-3.5 w-3.5 text-slate-500" />
+        <ExternalLink className="h-3.5 w-3.5 text-ink-400" />
         用系统默认程序打开原件
       </button>
 
@@ -131,20 +131,20 @@ export function MaterialContextMenu({
             setSubmenuOpen((prev) => !prev);
             setChapterSubmenuOpen(false);
           }}
-          className="flex w-full items-center justify-between px-3 py-1.5 text-left hover:bg-slate-100"
+          className="flex h-8 w-full items-center justify-between px-3 text-left text-ink-700 transition hover:bg-sunken hover:text-ink-900"
         >
           <span className="inline-flex items-center gap-2">
-            <FolderEdit className="h-3.5 w-3.5 text-slate-500" />
+            <FolderEdit className="h-3.5 w-3.5 text-ink-400" />
             修改分类
           </span>
-          <ChevronRight className="h-3.5 w-3.5 text-slate-400" />
+          <ChevronRight className="h-3.5 w-3.5 text-ink-400" />
         </button>
 
         {submenuOpen && (
           <div
             role="menu"
             data-testid="ctx-category-submenu"
-            className={`absolute top-0 z-50 w-32 rounded-lg border border-slate-200 bg-white py-1 shadow-lg ${
+            className={`card absolute top-0 z-50 w-36 py-1 shadow-float ${
               flipSubmenuLeft ? "right-full mr-1" : "left-full ml-1"
             }`}
           >
@@ -160,12 +160,12 @@ export function MaterialContextMenu({
                     onChangeCategory(material, opt.value);
                     onClose();
                   }}
-                  className={`flex w-full items-center justify-between px-3 py-1.5 text-left hover:bg-indigo-50 ${
-                    active ? "font-semibold text-indigo-700" : "text-slate-700"
+                  className={`flex h-8 w-full items-center justify-between px-3 text-left transition hover:bg-clay-50 ${
+                    active ? "bg-clay-50/70 font-semibold text-clay-700" : "text-ink-700"
                   }`}
                 >
                   <span>{opt.label}</span>
-                  {active && <Check className="h-3.5 w-3.5 text-indigo-600" />}
+                  {active && <Check className="h-3.5 w-3.5 text-clay-600" />}
                 </button>
               );
             })}
@@ -192,20 +192,20 @@ export function MaterialContextMenu({
               setChapterSubmenuOpen((prev) => !prev);
               setSubmenuOpen(false);
             }}
-            className="flex w-full items-center justify-between px-3 py-1.5 text-left hover:bg-slate-100"
+            className="flex h-8 w-full items-center justify-between px-3 text-left text-ink-700 transition hover:bg-sunken hover:text-ink-900"
           >
             <span className="inline-flex items-center gap-2">
-              <GitBranch className="h-3.5 w-3.5 text-slate-500" />
+              <GitBranch className="h-3.5 w-3.5 text-ink-400" />
               挂载到章节
             </span>
-            <ChevronRight className="h-3.5 w-3.5 text-slate-400" />
+            <ChevronRight className="h-3.5 w-3.5 text-ink-400" />
           </button>
 
           {chapterSubmenuOpen && (
             <div
               role="menu"
               data-testid="ctx-chapter-submenu"
-              className={`absolute top-0 z-50 max-h-56 w-44 overflow-y-auto rounded-lg border border-slate-200 bg-white py-1 shadow-lg ${
+              className={`card absolute top-0 z-50 max-h-56 w-48 overflow-y-auto py-1 shadow-float ${
                 flipSubmenuLeft ? "right-full mr-1" : "left-full ml-1"
               }`}
             >
@@ -221,16 +221,16 @@ export function MaterialContextMenu({
                       onChangeChapter(material, ch.chapter_id);
                       onClose();
                     }}
-                    className={`flex w-full items-center justify-between gap-2 px-3 py-1.5 text-left hover:bg-indigo-50 ${
-                      active ? "font-semibold text-indigo-700" : "text-slate-700"
+                    className={`flex h-8 w-full items-center justify-between gap-2 px-3 text-left transition hover:bg-clay-50 ${
+                      active ? "bg-clay-50/70 font-semibold text-clay-700" : "text-ink-700"
                     }`}
                   >
                     <span className="truncate">{ch.title}</span>
-                    {active && <Check className="h-3.5 w-3.5 shrink-0 text-indigo-600" />}
+                    {active && <Check className="h-3.5 w-3.5 shrink-0 text-clay-600" />}
                   </button>
                 );
               })}
-              <div className="my-1 border-t border-slate-100" />
+              <div className="my-1 border-t border-line-soft" />
               <button
                 type="button"
                 role="menuitem"
@@ -239,10 +239,10 @@ export function MaterialContextMenu({
                   onChangeChapter(material, null);
                   onClose();
                 }}
-                className="flex w-full items-center justify-between px-3 py-1.5 text-left text-slate-500 hover:bg-slate-50"
+                className="flex h-8 w-full items-center justify-between px-3 text-left text-ink-500 transition hover:bg-sunken hover:text-ink-800"
               >
                 <span>取消章节关联</span>
-                {!material.chapter_id && <Check className="h-3.5 w-3.5 text-slate-500" />}
+                {!material.chapter_id && <Check className="h-3.5 w-3.5 text-ink-500" />}
               </button>
             </div>
           )}
@@ -257,13 +257,13 @@ export function MaterialContextMenu({
           onRegeneratePreview(material);
           onClose();
         }}
-        className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-slate-100"
+        className="flex h-8 w-full items-center gap-2 px-3 text-left text-ink-700 transition hover:bg-sunken hover:text-ink-900"
       >
-        <RefreshCw className="h-3.5 w-3.5 text-slate-500" />
+        <RefreshCw className="h-3.5 w-3.5 text-ink-400" />
         重新生成预览 PDF
       </button>
 
-      <div className="my-1 border-t border-slate-200" />
+      <div className="my-1 border-t border-line" />
 
       <button
         type="button"
@@ -273,9 +273,9 @@ export function MaterialContextMenu({
           onRequestDelete(material);
           onClose();
         }}
-        className="flex w-full items-center gap-2 px-3 py-1.5 text-left font-medium text-red-600 hover:bg-red-50"
+        className="flex h-8 w-full items-center gap-2 px-3 text-left font-medium text-cinnabar-600 transition hover:bg-cinnabar-50"
       >
-        <Trash2 className="h-3.5 w-3.5 text-red-600" />
+        <Trash2 className="h-3.5 w-3.5 text-cinnabar-500" />
         删除文件
       </button>
     </div>
