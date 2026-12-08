@@ -1,4 +1,4 @@
-import { CheckCircle2, KeyRound, Save } from "lucide-react";
+import { AlertCircle, CheckCircle2, Eye, EyeOff, Globe, KeyRound, Lock, Save } from "lucide-react";
 import { FormEvent, useEffect, useState } from "react";
 import { ApiClientError, api } from "@/lib/api";
 import type { LLMProvider, LLMSettings } from "@/lib/types";
@@ -10,17 +10,31 @@ interface SettingsProps {
 
 const PROVIDER_PRESETS: Record<
   LLMProvider,
-  { label: string; baseUrl: string; fastModel: string; reasoningModel: string; webSearch: boolean }
+  {
+    label: string;
+    shortName: string;
+    tagline: string;
+    baseUrl: string;
+    fastModel: string;
+    reasoningModel: string;
+    webSearch: boolean;
+    recommended?: boolean;
+  }
 > = {
   deepseek: {
     label: "DeepSeek（默认推荐）",
+    shortName: "DeepSeek",
+    tagline: "支持联网核实",
     baseUrl: "https://api.deepseek.com",
     fastModel: "deepseek-flash",
     reasoningModel: "deepseek-v4-pro",
     webSearch: true,
+    recommended: true,
   },
   openai: {
     label: "OpenAI",
+    shortName: "OpenAI",
+    tagline: "GPT-4o 系列",
     baseUrl: "https://api.openai.com/v1",
     fastModel: "gpt-4o-mini",
     reasoningModel: "gpt-4o",
@@ -28,6 +42,8 @@ const PROVIDER_PRESETS: Record<
   },
   anthropic: {
     label: "Anthropic Claude",
+    shortName: "Claude",
+    tagline: "长文推理稳定",
     baseUrl: "https://api.anthropic.com",
     fastModel: "claude-3-5-haiku-latest",
     reasoningModel: "claude-3-7-sonnet-latest",
@@ -35,6 +51,8 @@ const PROVIDER_PRESETS: Record<
   },
   gemini: {
     label: "Google Gemini",
+    shortName: "Gemini",
+    tagline: "支持联网搜索",
     baseUrl: "https://generativelanguage.googleapis.com",
     fastModel: "gemini-2.5-flash",
     reasoningModel: "gemini-2.5-pro",
@@ -42,6 +60,8 @@ const PROVIDER_PRESETS: Record<
   },
   custom_openai: {
     label: "自定义 OpenAI 兼容中转站",
+    shortName: "自定义中转",
+    tagline: "OpenAI 兼容",
     baseUrl: "",
     fastModel: "",
     reasoningModel: "",
@@ -52,6 +72,7 @@ const PROVIDER_PRESETS: Record<
 export function Settings({ offlineMode, onSettingsUpdated }: SettingsProps) {
   const [provider, setProvider] = useState<LLMProvider>("deepseek");
   const [apiKey, setApiKey] = useState("");
+  const [showKey, setShowKey] = useState(false);
   const [maskedKey, setMaskedKey] = useState<string | null>(null);
   const [baseUrl, setBaseUrl] = useState(PROVIDER_PRESETS.deepseek.baseUrl);
   const [fastModel, setFastModel] = useState(PROVIDER_PRESETS.deepseek.fastModel);
@@ -119,120 +140,175 @@ export function Settings({ offlineMode, onSettingsUpdated }: SettingsProps) {
   }
 
   return (
-    <div className="mx-auto max-w-2xl p-8">
-      <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-        <div className="mb-5 flex items-center gap-2.5">
-          <KeyRound className="h-5 w-5 text-indigo-600" />
-          <div>
-            <h2 className="text-lg font-bold text-slate-900">模型供应商与 BYOK 密钥设置</h2>
-            <p className="text-xs text-slate-500">
-              API Key 仅使用 Fernet 加密保存在本地硬盘，绝不上传云端；未填 Key 也可使用模式 B。
-            </p>
-          </div>
+    <div className="mx-auto max-w-[880px] space-y-6 px-8 py-8">
+      {/* Page Header */}
+      <header className="flex flex-wrap items-start justify-between gap-4">
+        <div>
+          <h1 className="font-serif text-[26px] font-semibold tracking-tight text-ink-900">
+            模型供应商与 BYOK 密钥设置
+          </h1>
+          <p className="mt-1 text-sm text-ink-500">
+            自由配置个人 API 供应商；未填 Key 仍可使用本地资料整理与模式 B 一键打包提示词。
+          </p>
         </div>
+        <span className="pill border-line bg-paper text-ink-600">
+          <KeyRound className="h-3 w-3 text-clay-500" />
+          {maskedKey ? `已存密钥 ${maskedKey}` : "当前：模式 B（无 Key）"}
+        </span>
+      </header>
 
-        <form onSubmit={handleSave} className="space-y-4">
-          <div>
-            <label className="mb-1 block text-xs font-medium text-slate-700">API 供应商</label>
-            <select
-              value={provider}
-              onChange={(e) => handleProviderChange(e.target.value as LLMProvider)}
-              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
-            >
-              {(Object.keys(PROVIDER_PRESETS) as LLMProvider[]).map((k) => (
-                <option key={k} value={k}>
-                  {PROVIDER_PRESETS[k].label}
-                </option>
-              ))}
-            </select>
-          </div>
+      {/* 5-Column Provider Selector Tiles */}
+      <section aria-label="选择 API 供应商">
+        <p className="label">选择 API 供应商</p>
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
+          {(Object.keys(PROVIDER_PRESETS) as LLMProvider[]).map((key) => {
+            const preset = PROVIDER_PRESETS[key];
+            const isSelected = provider === key;
+            return (
+              <button
+                key={key}
+                type="button"
+                onClick={() => handleProviderChange(key)}
+                className={`card relative flex cursor-pointer flex-col items-center justify-center gap-1.5 p-3.5 text-center text-[13px] transition duration-150 ease-soft ${
+                  isSelected
+                    ? "border-clay-400 bg-clay-50 text-ink-900 shadow-focus"
+                    : "text-ink-700 hover:border-line-strong hover:bg-raised"
+                }`}
+              >
+                {preset.recommended && (
+                  <span className="pill h-5 border-clay-500 bg-clay-500 px-2 text-[10px] text-white">默认</span>
+                )}
+                <span className="font-semibold text-ink-900">{preset.shortName}</span>
+                <span className="text-2xs text-ink-500">{preset.tagline}</span>
+              </button>
+            );
+          })}
+        </div>
+      </section>
 
-          <div>
-            <label className="mb-1 block text-xs font-medium text-slate-700">
-              API Key {maskedKey ? `（当前已存：${maskedKey}）` : "（留空则保持模式 B）"}
-            </label>
+      {/* Configuration Form Card */}
+      <form onSubmit={handleSave} className="card space-y-5 p-6">
+        <div>
+          <label className="label" htmlFor="settings-api-key">
+            API Key {maskedKey ? `（已保存：${maskedKey}，留空保持不变）` : "（留空则保持模式 B）"}
+          </label>
+          <div className="relative">
             <input
-              type="password"
+              id="settings-api-key"
+              type={showKey ? "text" : "password"}
               value={apiKey}
               onChange={(e) => setApiKey(e.target.value)}
               placeholder="sk-..."
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              className="input pr-10 font-mono text-[13px]"
             />
-          </div>
-
-          <div className="grid grid-cols-2 gap-4">
-            <div>
-              <label className="mb-1 block text-xs font-medium text-slate-700">轻量分类模型</label>
-              <input
-                type="text"
-                value={fastModel}
-                onChange={(e) => setFastModel(e.target.value)}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-              />
-            </div>
-            <div>
-              <label className="mb-1 block text-xs font-medium text-slate-700">主推理模型</label>
-              <input
-                type="text"
-                value={reasoningModel}
-                onChange={(e) => setReasoningModel(e.target.value)}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-              />
-            </div>
-          </div>
-
-          <div>
-            <label className="mb-1 block text-xs font-medium text-slate-700">Base URL（中转站必填）</label>
-            <input
-              type="text"
-              value={baseUrl}
-              onChange={(e) => setBaseUrl(e.target.value)}
-              placeholder="https://api.deepseek.com"
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-            />
-          </div>
-
-          <div className="flex items-center justify-between rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-700">
-            <label className="flex items-center gap-2">
-              <input
-                type="checkbox"
-                checked={supportsWebSearch}
-                onChange={(e) => setSupportsWebSearch(e.target.checked)}
-              />
-              当前供应商支持联网搜索核实
-            </label>
-            <label className="flex items-center gap-2">
-              <input
-                type="checkbox"
-                checked={testConnection}
-                disabled={offlineMode}
-                onChange={(e) => setTestConnection(e.target.checked)}
-              />
-              保存前测试连通性
-            </label>
-          </div>
-
-          {notice && (
-            <div
-              className={`flex items-center gap-2 rounded-lg px-3 py-2 text-xs ${
-                notice.type === "ok" ? "bg-emerald-50 text-emerald-700" : "bg-red-50 text-red-700"
-              }`}
+            <button
+              type="button"
+              onClick={() => setShowKey((prev) => !prev)}
+              aria-label={showKey ? "隐藏 API Key" : "显示 API Key"}
+              className="icon-btn absolute right-1 top-1"
             >
-              {notice.type === "ok" && <CheckCircle2 className="h-4 w-4 shrink-0" />}
-              <span>{notice.text}</span>
-            </div>
-          )}
+              {showKey ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+            </button>
+          </div>
+          <p className="hint flex items-center gap-1.5">
+            <Lock className="h-3.5 w-3.5 shrink-0 text-ink-400" />
+            <span>密钥经 Fernet 加密仅存本机，绝不上传至云端服务器。</span>
+          </p>
+        </div>
 
-          <button
-            type="submit"
-            disabled={saving}
-            className="inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <div>
+            <label className="label" htmlFor="settings-fast-model">
+              轻量分类模型
+            </label>
+            <input
+              id="settings-fast-model"
+              type="text"
+              value={fastModel}
+              onChange={(e) => setFastModel(e.target.value)}
+              placeholder="deepseek-flash"
+              className="input font-mono text-[13px]"
+            />
+            <p className="hint">用于课件四分类、章节挂载与日常轻量任务</p>
+          </div>
+          <div>
+            <label className="label" htmlFor="settings-reasoning-model">
+              主推理模型
+            </label>
+            <input
+              id="settings-reasoning-model"
+              type="text"
+              value={reasoningModel}
+              onChange={(e) => setReasoningModel(e.target.value)}
+              placeholder="deepseek-v4-pro"
+              className="input font-mono text-[13px]"
+            />
+            <p className="hint">用于概念问答、定理推演与真题解析批改</p>
+          </div>
+        </div>
+
+        <div>
+          <label className="label" htmlFor="settings-base-url">
+            Base URL（中转站必填）
+          </label>
+          <input
+            id="settings-base-url"
+            type="text"
+            value={baseUrl}
+            onChange={(e) => setBaseUrl(e.target.value)}
+            placeholder="https://api.deepseek.com"
+            className="input font-mono text-[13px]"
+          />
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-line bg-canvas px-4 py-3 text-[13px] text-ink-700">
+          <label className="flex cursor-pointer items-center gap-2">
+            <input
+              type="checkbox"
+              checked={supportsWebSearch}
+              onChange={(e) => setSupportsWebSearch(e.target.checked)}
+              className="h-4 w-4 rounded accent-clay-500"
+            />
+            <Globe className="h-3.5 w-3.5 text-ink-500" />
+            <span>当前供应商支持联网搜索核实</span>
+          </label>
+
+          <label className="flex cursor-pointer items-center gap-2">
+            <input
+              type="checkbox"
+              checked={testConnection}
+              disabled={offlineMode}
+              onChange={(e) => setTestConnection(e.target.checked)}
+              className="h-4 w-4 rounded accent-clay-500"
+            />
+            <span>保存前测试连通性</span>
+          </label>
+        </div>
+
+        {notice && (
+          <div
+            className={`flex items-start gap-2 rounded-md border px-3 py-2 text-xs leading-relaxed ${
+              notice.type === "ok"
+                ? "border-sage-200 bg-sage-50 text-sage-700"
+                : "border-cinnabar-100 bg-cinnabar-50 text-cinnabar-600"
+            }`}
           >
+            {notice.type === "ok" ? (
+              <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-sage-600" />
+            ) : (
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-cinnabar-500" />
+            )}
+            <span>{notice.text}</span>
+          </div>
+        )}
+
+        <div className="flex items-center justify-end border-t border-line-soft pt-4">
+          <button type="submit" disabled={saving} className="btn-primary">
             <Save className="h-4 w-4" />
             {saving ? "保存中..." : "保存本机配置"}
           </button>
-        </form>
-      </div>
+        </div>
+      </form>
     </div>
   );
 }

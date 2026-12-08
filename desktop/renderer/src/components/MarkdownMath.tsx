@@ -8,6 +8,7 @@ import type { CitationSource } from "@/lib/types";
 interface MarkdownMathProps {
   content: string;
   sources?: CitationSource[];
+  activeRefId?: string | null;
   onCitationClick?: (source: CitationSource) => void;
   className?: string;
   inline?: boolean;
@@ -68,6 +69,7 @@ function injectStructuredCitations(text: string, sources: CitationSource[]): str
 export function MarkdownMath({
   content,
   sources = [],
+  activeRefId = null,
   onCitationClick,
   className = "",
   inline = false,
@@ -78,7 +80,7 @@ export function MarkdownMath({
 
   return (
     <Wrapper
-      className={`markdown-body ${inline ? "markdown-inline inline" : "text-sm"} text-inherit ${className}`.trim()}
+      className={`markdown-body ${inline ? "markdown-inline inline" : ""} text-inherit ${className}`.trim()}
     >
       <ReactMarkdown
         remarkPlugins={[remarkMath]}
@@ -90,13 +92,14 @@ export function MarkdownMath({
               const refId = href.slice("#cite-".length);
               const source = sourceById.get(refId);
               if (source) {
+                const isActive = activeRefId === source.ref_id;
                 return (
                   <button
                     type="button"
                     data-testid={`citation-${source.ref_id}`}
                     title={`${source.filename} 第 ${source.preview_page_no} 页`}
                     onClick={() => onCitationClick?.(source)}
-                    className="mx-0.5 inline-flex items-center rounded bg-indigo-50 px-1.5 py-0.5 text-xs font-semibold text-indigo-700 ring-1 ring-inset ring-indigo-200 transition hover:bg-indigo-100"
+                    className={`cite whitespace-nowrap ${isActive ? "cite-active" : ""}`}
                   >
                     [{source.ref_id}] P{source.preview_page_no}
                   </button>
@@ -109,7 +112,7 @@ export function MarkdownMath({
                   href={href}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="font-medium text-indigo-600 underline decoration-indigo-300 underline-offset-2 hover:text-indigo-800"
+                  className="font-medium text-clay-600 underline decoration-clay-200 underline-offset-2 transition hover:text-clay-700 hover:decoration-clay-500"
                 >
                   {children}
                 </a>

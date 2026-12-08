@@ -18,6 +18,7 @@ interface PdfPreviewPaneProps {
   material: MaterialItem | null;
   targetPage: number;
   previewVersion?: number;
+  citationJumpKey?: number;
   regenerating?: boolean;
   onPageChange: (page: number) => void;
   onRetryConvert?: (material: MaterialItem) => void;
@@ -75,6 +76,7 @@ export function PdfPreviewPane({
   material,
   targetPage,
   previewVersion = 0,
+  citationJumpKey = 0,
   regenerating = false,
   onPageChange,
   onRetryConvert,
@@ -102,11 +104,19 @@ export function PdfPreviewPane({
   );
   const [editingPage, setEditingPage] = useState<boolean>(false);
   const [pageDraft, setPageDraft] = useState<string>(String(targetPage));
+  const [jumpHighlight, setJumpHighlight] = useState<boolean>(false);
 
   const materialId = material?.material_id ?? null;
   const materialStatus = material?.status ?? null;
   const materialPreviewError = material?.preview_error ?? null;
   const materialFilename = material?.filename ?? null;
+
+  useEffect(() => {
+    if (!citationJumpKey) return;
+    setJumpHighlight(true);
+    const timer = setTimeout(() => setJumpHighlight(false), 1600);
+    return () => clearTimeout(timer);
+  }, [citationJumpKey]);
 
   useEffect(() => {
     setViewMode(isPresentationFilename(materialFilename) ? "slide" : "document");
@@ -506,11 +516,13 @@ export function PdfPreviewPane({
 
   if (!material) {
     return (
-      <div className="flex h-full flex-col items-center justify-center bg-slate-100/70 p-6 text-center text-slate-500">
-        <FileText className="mb-3 h-10 w-10 text-slate-300" />
-        <p className="text-sm font-medium text-slate-700">中栏原件 PPT / PDF 预览区</p>
-        <p className="mt-1 text-xs text-slate-500">
-          点击或双击左侧资料，或点击右侧回答中的 [S1] 引用徽章即可预览；支持左右边缘翻页、滚轮切页与 Ctrl+滚轮缩放
+      <div className="stage flex h-full flex-col items-center justify-center p-6 text-center text-ink-500">
+        <div className="mb-3 flex h-14 w-14 items-center justify-center rounded-xl border border-line bg-paper/85 shadow-card">
+          <FileText className="h-7 w-7 text-ink-300" />
+        </div>
+        <p className="font-serif text-[16px] font-semibold text-ink-800">中栏原件 PPT / PDF 预览区</p>
+        <p className="mt-1.5 max-w-sm text-xs leading-relaxed text-ink-500">
+          点击或双击左侧资料，或点击右侧回答中的 <span className="cite !mx-0.5">[S1]</span> 引用徽章即可预览；支持左右边缘翻页、滚轮切页与 Ctrl+滚轮缩放
         </p>
       </div>
     );
@@ -522,16 +534,16 @@ export function PdfPreviewPane({
     <div
       tabIndex={0}
       onKeyDown={handlePaneKeyDown}
-      className="flex h-full flex-col bg-slate-100 focus:outline-none"
+      className="flex h-full flex-col bg-stage focus:outline-none"
       data-testid="pdf-preview-pane"
     >
       {/* Top Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-white px-3.5 py-2">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-paper/90 px-3.5 py-2 backdrop-blur-sm">
         <div className="min-w-0 flex-1">
-          <p className="truncate text-sm font-semibold text-slate-800" title={material.filename}>
+          <p className="truncate text-[13.5px] font-semibold text-ink-900" title={material.filename}>
             {material.filename}
           </p>
-          <p className="truncate text-[11px] text-slate-400">
+          <p className="truncate text-[11px] text-ink-400">
             左/右边缘点击或滚轮切页 · Ctrl+滚轮缩放 · 放大后按住左键拖拽移动 · 双击下方页码直达
           </p>
         </div>
@@ -541,23 +553,23 @@ export function PdfPreviewPane({
             data-testid="pdf-view-mode-toggle"
             title={isSlideMode ? "切换为连续文档滚动视图" : "切换为演示文稿居舞台视图"}
             onClick={() => setViewMode((m) => (m === "slide" ? "document" : "slide"))}
-            className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-xs font-medium transition ${
+            className={`inline-flex h-7 items-center gap-1 rounded border px-2 text-xs font-medium transition ${
               isSlideMode
-                ? "border-indigo-200 bg-indigo-50 text-indigo-700"
-                : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+                ? "border-clay-200 bg-clay-50 text-clay-700 hover:bg-clay-100/70"
+                : "border-line-strong bg-raised text-ink-700 shadow-card hover:bg-sunken hover:text-ink-900"
             }`}
           >
             {isSlideMode ? <MonitorPlay className="h-3.5 w-3.5" /> : <ScrollText className="h-3.5 w-3.5" />}
             {isSlideMode ? "幻灯舞台" : "文档视图"}
           </button>
 
-          <div className="flex items-center rounded-md border border-slate-200 bg-white">
+          <div className="inline-flex h-7 items-center rounded border border-line-strong bg-raised shadow-card">
             <button
               type="button"
               data-testid="pdf-zoom-out"
               aria-label="缩小"
               onClick={() => setZoom((z) => clampZoom(z - 0.15))}
-              className="px-1.5 py-1 text-slate-600 hover:bg-slate-50"
+              className="flex h-full items-center px-1.5 text-ink-600 transition hover:bg-sunken hover:text-ink-900"
             >
               <ZoomOut className="h-3.5 w-3.5" />
             </button>
@@ -566,7 +578,7 @@ export function PdfPreviewPane({
               data-testid="pdf-zoom-reset"
               title="点击重置为 100%"
               onClick={() => setZoom(1.0)}
-              className="border-x border-slate-200 px-2 py-1 text-[11px] font-medium tabular-nums text-slate-700 hover:bg-slate-50"
+              className="flex h-full items-center border-x border-line px-2 font-mono text-[11px] font-medium tabular-nums text-ink-700 transition hover:bg-sunken hover:text-ink-900"
             >
               {Math.round(zoom * 100)}%
             </button>
@@ -575,7 +587,7 @@ export function PdfPreviewPane({
               data-testid="pdf-zoom-in"
               aria-label="放大"
               onClick={() => setZoom((z) => clampZoom(z + 0.15))}
-              className="px-1.5 py-1 text-slate-600 hover:bg-slate-50"
+              className="flex h-full items-center px-1.5 text-ink-600 transition hover:bg-sunken hover:text-ink-900"
             >
               <ZoomIn className="h-3.5 w-3.5" />
             </button>
@@ -586,7 +598,7 @@ export function PdfPreviewPane({
               type="button"
               data-testid="open-raw-file-btn"
               onClick={() => onOpenRawFile(material)}
-              className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
+              className="btn-secondary btn-sm !h-7 !px-2.5 !text-xs"
             >
               <ExternalLink className="h-3.5 w-3.5" />
               用系统默认程序打开原件
@@ -598,7 +610,7 @@ export function PdfPreviewPane({
       {/* Main Stage with Left/Right Edge Hit Zones & Bottom-Center Quick-Jump Pager */}
       <div
         className={`relative flex-1 overflow-hidden transition-colors ${
-          isSlideMode && !errorMsg ? "bg-slate-900" : "bg-slate-100"
+          isSlideMode && !errorMsg ? "bg-ink-900" : "stage"
         }`}
       >
         <div
@@ -606,12 +618,12 @@ export function PdfPreviewPane({
           data-testid="pdf-scroll-viewport"
           data-panning={isPanning ? "true" : "false"}
           onMouseDown={handleViewportMouseDown}
-          className={`flex h-full w-full overflow-auto p-4 pb-16 ${
+          className={`flex h-full w-full overflow-auto px-6 py-5 pb-16 ${
             isPanning ? "cursor-grabbing select-none" : zoom > 1.02 ? "cursor-grab" : ""
           }`}
         >
           {loading && (
-            <div className={`py-12 text-center text-sm ${isSlideMode ? "text-slate-300" : "text-slate-500"}`}>
+            <div className={`m-auto py-12 text-center text-sm ${isSlideMode ? "text-ink-300" : "text-ink-500"}`}>
               正在加载本地预览...
             </div>
           )}
@@ -619,23 +631,23 @@ export function PdfPreviewPane({
           {!loading && errorMsg && (
             <div
               data-testid="pdf-preview-error"
-              className="mx-auto mt-6 max-w-md rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700"
+              className="mx-auto mt-6 max-w-md rounded-lg border border-cinnabar-200 bg-cinnabar-50 p-4 text-sm text-cinnabar-700 shadow-card"
             >
-              <div className="flex items-start gap-2">
-                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-600" />
+              <div className="flex items-start gap-2.5">
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-cinnabar-600" />
                 <div className="min-w-0 flex-1">
-                  <p className="font-semibold">预览 PDF 加载失败</p>
-                  <p className="mt-1 break-words text-xs leading-relaxed text-red-600">{errorMsg}</p>
+                  <p className="font-semibold text-cinnabar-700">预览 PDF 加载失败</p>
+                  <p className="mt-1 break-words text-xs leading-relaxed text-cinnabar-600">{errorMsg}</p>
                 </div>
               </div>
-              <div className="mt-3 flex items-center gap-2">
+              <div className="mt-3.5 flex items-center gap-2">
                 {onRetryConvert && (
                   <button
                     type="button"
                     data-testid="retry-preview-btn"
                     disabled={regenerating}
                     onClick={() => onRetryConvert(material)}
-                    className="inline-flex items-center gap-1.5 rounded-md bg-red-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-red-700 disabled:opacity-50"
+                    className="btn-danger btn-sm !h-8 !text-xs"
                   >
                     <RefreshCw className={`h-3.5 w-3.5 ${regenerating ? "animate-spin" : ""}`} />
                     {regenerating ? "正在重新转换..." : "重试转预览"}
@@ -645,7 +657,7 @@ export function PdfPreviewPane({
                   <button
                     type="button"
                     onClick={() => onOpenRawFile(material)}
-                    className="inline-flex items-center gap-1 rounded-md border border-red-200 bg-white px-3 py-1.5 text-xs font-medium text-red-700 hover:bg-red-50"
+                    className="btn-secondary btn-sm !h-8 !border-cinnabar-200 !text-xs !text-cinnabar-700 hover:!bg-cinnabar-100/50"
                   >
                     <ExternalLink className="h-3.5 w-3.5" />
                     用系统默认程序打开原件
@@ -656,18 +668,31 @@ export function PdfPreviewPane({
           )}
 
           {!loading && !errorMsg && (
-            <div className="m-auto flex shrink-0 justify-center">
+            <div className="m-auto flex shrink-0 flex-col items-center">
               <canvas
                 ref={canvasRef}
                 onDoubleClick={() => {
                   if (zoom > 1.02) setZoom(1.0);
                 }}
-                className={`block rounded bg-white ${
+                className={`block transition-shadow duration-300 ${
                   isSlideMode
-                    ? "shadow-2xl ring-1 ring-white/15"
-                    : "border border-slate-200 shadow-sm"
+                    ? "rounded-[3px] bg-sheet shadow-float ring-1 ring-paper/15"
+                    : "sheet"
+                } ${
+                  jumpHighlight
+                    ? isSlideMode
+                      ? "ring-2 ring-clay-400 ring-offset-4 ring-offset-ink-900"
+                      : "ring-2 ring-clay-300 ring-offset-4 ring-offset-stage"
+                    : ""
                 }`}
               />
+              <span
+                className={`mt-2 font-mono text-2xs tabular-nums ${
+                  isSlideMode ? "text-ink-300/80" : "text-ink-400"
+                }`}
+              >
+                P{targetPage} / {effectiveTotalPages}
+              </span>
             </div>
           )}
         </div>
@@ -687,7 +712,7 @@ export function PdfPreviewPane({
                   : "inset-y-0 w-[12%] min-w-[44px] max-w-[84px]"
               }`}
             >
-              <span className="flex h-10 w-8 items-center justify-center rounded-full bg-slate-900/45 text-white opacity-0 shadow-sm backdrop-blur-xs transition-opacity group-hover:opacity-100">
+              <span className="flex h-10 w-8 items-center justify-center rounded-full bg-ink-900/55 text-paper opacity-0 shadow-card backdrop-blur-xs transition-opacity group-hover:opacity-100">
                 <ChevronLeft className="h-5 w-5" />
               </span>
             </button>
@@ -704,7 +729,7 @@ export function PdfPreviewPane({
                   : "inset-y-0 w-[12%] min-w-[44px] max-w-[84px]"
               }`}
             >
-              <span className="flex h-10 w-8 items-center justify-center rounded-full bg-slate-900/45 text-white opacity-0 shadow-sm backdrop-blur-xs transition-opacity group-hover:opacity-100">
+              <span className="flex h-10 w-8 items-center justify-center rounded-full bg-ink-900/55 text-paper opacity-0 shadow-card backdrop-blur-xs transition-opacity group-hover:opacity-100">
                 <ChevronRight className="h-5 w-5" />
               </span>
             </button>
@@ -715,14 +740,14 @@ export function PdfPreviewPane({
         {!errorMsg && (
           <div
             data-testid="pdf-bottom-pager"
-            className="absolute bottom-3 left-1/2 z-20 flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-slate-200/90 bg-white/95 px-2.5 py-1 text-xs text-slate-700 shadow-lg backdrop-blur-sm"
+            className="absolute bottom-3 left-1/2 z-20 flex -translate-x-1/2 items-center gap-1 rounded-full border border-line-strong bg-raised/95 px-2.5 py-1 text-xs text-ink-700 shadow-float backdrop-blur-sm"
           >
             <button
               type="button"
               aria-label="上一页"
               disabled={targetPage <= 1}
               onClick={goPrevPage}
-              className="rounded-full p-1 text-slate-600 hover:bg-slate-100 disabled:opacity-35"
+              className="rounded-full p-1 text-ink-600 transition hover:bg-sunken hover:text-ink-900 disabled:opacity-35"
             >
               <ChevronLeft className="h-3.5 w-3.5" />
             </button>
@@ -751,9 +776,9 @@ export function PdfPreviewPane({
                       setEditingPage(false);
                     }
                   }}
-                  className="w-12 rounded border border-indigo-400 bg-white px-1.5 py-0.5 text-center text-xs font-semibold tabular-nums text-slate-900 focus:outline-none"
+                  className="w-12 rounded border border-clay-400 bg-sheet px-1.5 py-0.5 text-center font-mono text-xs font-semibold tabular-nums text-ink-900 shadow-focus focus:outline-none"
                 />
-                <span className="text-[11px] tabular-nums text-slate-500">/ {effectiveTotalPages}</span>
+                <span className="font-mono text-[11px] tabular-nums text-ink-500">/ {effectiveTotalPages}</span>
               </form>
             ) : (
               <button
@@ -764,9 +789,9 @@ export function PdfPreviewPane({
                   setPageDraft(String(targetPage));
                   setEditingPage(true);
                 }}
-                className="cursor-text select-none rounded-full px-2 py-0.5 text-xs font-medium tabular-nums text-slate-700 hover:bg-slate-100"
+                className="cursor-text select-none rounded-full px-2 py-0.5 font-mono text-xs font-medium tabular-nums text-ink-700 transition hover:bg-sunken hover:text-ink-900"
               >
-                <strong data-testid="pdf-current-page">{targetPage}</strong> / {effectiveTotalPages}
+                <strong data-testid="pdf-current-page" className="text-ink-900">{targetPage}</strong> / {effectiveTotalPages}
               </button>
             )}
 
@@ -775,7 +800,7 @@ export function PdfPreviewPane({
               aria-label="下一页"
               disabled={targetPage >= effectiveTotalPages}
               onClick={goNextPage}
-              className="rounded-full p-1 text-slate-600 hover:bg-slate-100 disabled:opacity-35"
+              className="rounded-full p-1 text-ink-600 transition hover:bg-sunken hover:text-ink-900 disabled:opacity-35"
             >
               <ChevronRight className="h-3.5 w-3.5" />
             </button>
