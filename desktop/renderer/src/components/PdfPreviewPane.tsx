@@ -520,9 +520,9 @@ export function PdfPreviewPane({
         <div className="mb-3 flex h-14 w-14 items-center justify-center rounded-xl border border-line bg-paper/85 shadow-card">
           <FileText className="h-7 w-7 text-ink-300" />
         </div>
-        <p className="font-serif text-[16px] font-semibold text-ink-800">中栏原件 PPT / PDF 预览区</p>
+        <p className="font-serif text-[16px] font-semibold text-ink-800">在这里阅读课程资料</p>
         <p className="mt-1.5 max-w-sm text-xs leading-relaxed text-ink-500">
-          点击或双击左侧资料，或点击右侧回答中的 <span className="cite !mx-0.5">[S1]</span> 引用徽章即可预览；支持左右边缘翻页、滚轮切页与 Ctrl+滚轮缩放
+          从左侧导入文件夹，或选择一份已有资料。<br />支持阅读 Markdown 笔记和预览课件。
         </p>
       </div>
     );

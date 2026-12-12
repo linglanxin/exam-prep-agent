@@ -1,10 +1,21 @@
-# 期末复习 AI 助教（Exam Prep Agent · V1.0.0）
+# 期末复习 AI 助教（Exam Prep Agent · V1.0.6）
 
 面向中国大陆大学生的本地优先期末复习桌面工作台，采用 **「Windows 桌面端 Agent（Electron + React 19 + 本地 Python FastAPI Sidecar + SQLite/`sqlite-vec`）」 + 「阿里云轻量辅助后端（Go 1.23 `cloud_helper`）」** 架构：
 
-- **数据 100% 留存本机**：所有课件原件、预览 PDF、裁剪题目配图与个人向量库均存储在学生本地硬盘，不上传云端。
-- **云端极致轻量**：阿里云仅存储账号、邀请码与配额，并提供无状态 `BAAI/bge-m3`（1024 维）向量化代理及 LibreOffice 转 PDF 兜底（转完即删临时目录）。
+- **本地资料库**：原件、预览、题目配图和个人索引保存在本机。向量检索会把文本片段发送到云端代理，启用模型时会发送相关内容。Office 本地转换失败时可能使用云端转换。
+- **云端辅助服务**：管理账号、邀请码和配额，提供 `BAAI/bge-m3`（1024 维）向量化代理及 LibreOffice 转 PDF 兜底。
 - **多供应商 BYOK + 模式 B 无 Key 可用**：支持 DeepSeek（`deepseek-flash` / `deepseek-v4-pro`）、OpenAI、Anthropic、Gemini 与自定义中转站；未配置任何 Key 时也可整理课件、本地检索并使用「一键复制打包提示词（模式 B）」。
+
+[下载 Windows x64 安装包](https://github.com/linglanxin/exam-prep-agent/releases/download/v1.0.6/ExamPrepAgent-Setup-1.0.6-x64.exe) · [更新记录](https://github.com/linglanxin/exam-prep-agent/releases/tag/v1.0.6)
+
+## 导入课程资料
+
+1. 在「学科广场」新建或打开一门课程，进入「三栏工作台」。
+2. 在左栏点击「导入文件夹」，也可以把文件夹拖入导入区。程序递归读取本次选中的文件夹，跳过隐藏目录、临时文件和不支持的格式。单个文件上限为 50 MB。导入完成前请保持应用运行。
+3. 目录如 `数据结构/第2章 线性表/笔记/总结.md` 会挂到「第2章 线性表」并归为笔记。程序会复用同级已有章节，保留手动分配。平铺文件按文件名、标题和正文线索归类。无法判断章节时，可在资料列表中右键调整分类或挂载章节。
+4. 点击「选文件」可单独导入 UTF-8 编码的 `.md`、`.markdown`，也支持 ZIP 内的笔记。中栏可切换阅读和源码，支持表格、代码块和 LaTeX 公式。笔记作为一个连续页面参与检索，引用页码为 1。预览不会自动加载外链或本地图片。
+
+文件夹导入是一次性操作，不会监听后续变更。重复导入会新增资料副本。未配置模型 Key 时使用本地规则分类，向量服务不可用时仍保留全文索引。
 
 ---
 
@@ -65,4 +76,4 @@ npm install
 npm run dist:win
 ```
 
-生成的安装包位于 `desktop/release/ExamPrepAgent-Setup-1.0.0-x64.exe`。开发环境下默认指向本地 `http://127.0.0.1:18090`；如需指向自建云服务器，请在启动或打包前设置环境变量 `CLOUD_HELPER_URL=http://<YOUR_SERVER_IP>:18090`（前端开发模式可通过 `VITE_CLOUD_HELPER_URL` 指定）。
+生成的安装包位于 `desktop/release/ExamPrepAgent-Setup-1.0.6-x64.exe`。开发环境下默认指向本地 `http://127.0.0.1:18090`；如需指向自建云服务器，请在启动或打包前设置环境变量 `CLOUD_HELPER_URL=http://<YOUR_SERVER_IP>:18090`（前端开发模式可通过 `VITE_CLOUD_HELPER_URL` 指定）。

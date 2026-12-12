@@ -243,7 +243,7 @@ export function ChapterTreePanel({
 
       {chapters.length === 0 ? (
         <div className="rounded-lg border border-dashed border-line-strong bg-paper/60 p-3 text-center text-[11px] text-ink-500">
-          暂无章节节点，可点击上方「根据课件归纳章节」自动生成知识树。
+          导入文件夹可自动创建章节。已有资料也可以用上方按钮归纳。
         </div>
       ) : (
         <div className="space-y-1.5">

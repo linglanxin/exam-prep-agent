@@ -164,6 +164,7 @@ Renderer MUST access local PDFs and cropped figures exclusively via authenticate
 
 - `GET /local/files/preview/{material_id}`
   - Headers: `X-Local-Token: <token>`
+  - Markdown returns `text/markdown` from the original with a single logical page. For Markdown, `preview_rel_path` equals `raw_rel_path`.
   - `200 OK`: `Content-Type: application/pdf`, `Accept-Ranges: bytes` (streams `subjects/<subject_id>/previews/<material_id>.pdf`).
 - `GET /local/files/figure/{question_id}/{idx}`
   - Headers: `X-Local-Token: <token>`
@@ -392,8 +393,9 @@ All endpoints below require `X-Local-Token`.
 
 ### 5.3 Materials Upload, Classification & Figure Rebinding
 
-- `POST /local/subjects/{id}/materials` (`multipart/form-data`: `file` `<= 50MB`, optional `chapter_id`, optional `category`)
-  - Supported files: `.pdf`, `.pptx`, `.ppt`, `.docx`, `.doc`, `.png`, `.jpg`, `.jpeg`, `.zip` (safe streaming extract: `<= 200MB`, `<= 200` files, no Zip Slip, no symlinks, skips `__MACOSX` & `.DS_Store`).
+- `POST /local/subjects/{id}/materials` (`multipart/form-data`: `file` `<= 50MB`, optional `chapter_id`, optional `category`, optional `relative_path`)
+  - For directory import, send one request per file with a relative path including the selected root and filename. This is organizational metadata only. The local agent reuses or appends chapters and uses explicit category directories as hints. Absolute paths and traversal are rejected.
+  - Supported files: `.md`, `.markdown` (UTF-8, optional BOM), `.pdf`, `.pptx`, `.ppt`, `.docx`, `.doc`, `.png`, `.jpg`, `.jpeg`, `.zip` (safe streaming extract: `<= 200MB`, `<= 200` files, no Zip Slip, no symlinks, skips `__MACOSX` & `.DS_Store`).
   - `202 Accepted`: Async Task Status schema (§3.2).
 
 - `POST /local/subjects/{id}/materials/from-url`
@@ -424,13 +426,14 @@ All endpoints below require `X-Local-Token`.
       ]
     }
     ```
-  - `category` enum: `"textbook"` | `"slides"` | `"exam_paper"` | `"examples"` | `"syllabus"` (legacy `"notes"` also accepted for backward compatibility)
+  - `category` enum: `"textbook"` | `"slides"` | `"exam_paper"` | `"examples"` | `"syllabus"` | `"notes"`
 
 - `PATCH /local/materials/{material_id}`
   - Request: `{ "category": "exam_paper", "chapter_id": "ch_02J..." }`
   - `200 OK`: Updated material object.
 
 - `POST /local/materials/{material_id}/regenerate-preview`
+  - Native Markdown previews read the original and return unchanged metadata here.
   - Re-converts the material's original file to preview PDF (validating non-empty page count) and updates `page_count`, `status`, and `preview_error`.
   - `200 OK`: Updated material object.
 

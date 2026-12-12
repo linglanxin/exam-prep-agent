@@ -14,9 +14,9 @@ export function ApiKeyBanner({ onOpenSettings, onDismiss }: ApiKeyBannerProps) {
       <div className="flex min-w-0 items-center gap-2.5">
         <KeyRound className="h-4 w-4 shrink-0 text-ochre-600" />
         <span className="truncate">
-          <strong className="font-semibold text-ink-900">模式 B 已就绪（未配置模型 API Key）：</strong>
+          <strong className="font-semibold text-ink-900">未配置 API Key</strong>
           <span className="text-ink-700">
-            可免费导入本地课件、检索与「一键复制打包提示词」，配置任意供应商 Key 后即可开启站内 AI 助教与智能批改。
+             · 可导入资料、检索和复制提示词。配置后可直接提问和批改。
           </span>
         </span>
       </div>
@@ -24,7 +24,7 @@ export function ApiKeyBanner({ onOpenSettings, onDismiss }: ApiKeyBannerProps) {
         <button
           type="button"
           onClick={onOpenSettings}
-          className="btn-primary btn-sm h-7 px-3 text-xs"
+          className="btn-ghost btn-sm !h-7 !px-2 !text-xs text-ochre-700"
         >
           <KeyRound className="h-3.5 w-3.5" />
           配置 API Key

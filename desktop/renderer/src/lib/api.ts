@@ -303,10 +303,11 @@ export const api = {
     ),
   listMaterials: (subjectId: string) =>
     localRequest<{ materials: MaterialItem[] }>(`/local/subjects/${subjectId}/materials`),
-  uploadMaterial: (subjectId: string, file: File, chapterId?: string, category?: MaterialCategory) => {
+  uploadMaterial: (subjectId: string, file: File, chapterId?: string, category?: MaterialCategory, relativePath?: string) => {
     const form = new FormData();
     form.append("file", file);
     if (chapterId) form.append("chapter_id", chapterId);
+    if (relativePath) form.append("relative_path", relativePath);
     if (category) form.append("category", category);
     return localRequest<LocalTaskStatus>(`/local/subjects/${subjectId}/materials`, {
       method: "POST",

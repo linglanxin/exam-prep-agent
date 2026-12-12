@@ -338,7 +338,7 @@ function createMainWindow(): void {
     minWidth: 1180,
     minHeight: 720,
     title: "期末复习 AI 助教",
-    backgroundColor: "#F3EDE2",
+    backgroundColor: "#F3F6F3",
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(app.getAppPath(), "electron", "dist", "preload.js"),

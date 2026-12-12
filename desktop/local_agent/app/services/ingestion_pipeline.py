@@ -7,6 +7,7 @@ import httpx
 
 from app.core.config import Settings
 from app.core.errors import AppError
+from app.core.material_organization import MARKDOWN_EXTENSIONS, category_hint, document_chapter, folder_chapters
 from app.db.local_store import LocalStore, new_id
 from app.services.archive_importer import safe_extract_zip
 from app.services.converter import PreviewConverter
@@ -16,7 +17,7 @@ from app.services.parser_classifier import chunk_pages, extract_pages_text
 from app.services.question_splitter import QuestionSplitter
 from app.services.url_importer import ResolverFn, download_public_url
 
-SUPPORTED_EXTENSIONS = {".pdf", ".pptx", ".ppt", ".docx", ".doc", ".png", ".jpg", ".jpeg"}
+SUPPORTED_EXTENSIONS = {".pdf", ".pptx", ".ppt", ".docx", ".doc", ".png", ".jpg", ".jpeg"} | MARKDOWN_EXTENSIONS
 
 
 class IngestionPipeline:
@@ -53,11 +54,12 @@ class IngestionPipeline:
         chapter_id: str | None,
         category_override: str | None,
         cleanup_dir: Path,
+        folders: tuple[str, ...] | None = None,
         cloud_auth_token: str | None = None,
     ) -> None:
         try:
             self.store.update_task(task_id, status="running", progress_pct=10, stage="preparing_file")
-            files_to_ingest: list[tuple[Path, str]] = []
+            files_to_ingest: list[tuple[Path, str, tuple[str, ...] | None]] = []
 
             if staged_path.suffix.lower() == ".zip":
                 self.store.update_task(task_id, status="running", progress_pct=20, stage="validating_archive")
@@ -65,13 +67,15 @@ class IngestionPipeline:
                 extracted = safe_extract_zip(staged_path, extract_dir)
                 for p in extracted:
                     if p.suffix.lower() in SUPPORTED_EXTENSIONS:
-                        files_to_ingest.append((p, p.name))
+                        children = p.relative_to(extract_dir.resolve()).parts[:-1]
+                        path = (*folders, *children) if folders is not None else None
+                        files_to_ingest.append((p, p.name, path))
                 if not files_to_ingest:
                     raise AppError(400, "UNSAFE_ARCHIVE", "压缩包中未包含支持的课件或图片格式")
             else:
                 if staged_path.suffix.lower() not in SUPPORTED_EXTENSIONS:
                     raise AppError(400, "INVALID_REQUEST", f"不支持的文件格式: {staged_path.suffix}")
-                files_to_ingest.append((staged_path, original_filename))
+                files_to_ingest.append((staged_path, original_filename, folders))
 
             material_ids = self._ingest_files(
                 task_id=task_id,
@@ -147,51 +151,68 @@ class IngestionPipeline:
         *,
         task_id: str,
         subject_id: str,
-        files: list[tuple[Path, str]],
+        files: list[tuple[Path, str, tuple[str, ...] | None]],
         chapter_id: str | None,
         category_override: str | None,
         cloud_auth_token: str | None = None,
     ) -> list[str]:
-        chapters = self.store.list_chapters(subject_id)
         raw_dir = self.store.data_dir / "subjects" / subject_id / "raw"
         preview_dir = self.store.data_dir / "subjects" / subject_id / "previews"
         raw_dir.mkdir(parents=True, exist_ok=True)
         preview_dir.mkdir(parents=True, exist_ok=True)
 
         material_ids: list[str] = []
-        for idx, (src_path, orig_name) in enumerate(files):
+        for idx, (src_path, orig_name, folders) in enumerate(files):
             material_id = new_id("mat")
             ext = src_path.suffix.lower()
             raw_rel = f"subjects/{subject_id}/raw/{material_id}{ext}"
-            preview_rel = f"subjects/{subject_id}/previews/{material_id}.pdf"
+            markdown = ext in MARKDOWN_EXTENSIONS
+            preview_rel = raw_rel if markdown else f"subjects/{subject_id}/previews/{material_id}.pdf"
             raw_abs = self.store.resolve_safe_rel_path(raw_rel)
             preview_abs = self.store.resolve_safe_rel_path(preview_rel)
 
-            shutil.copy2(src_path, raw_abs)
-
-            self.store.update_task(task_id, status="running", progress_pct=35, stage="converting_pdf")
             preview_status = "ready"
             preview_error: str | None = None
-            try:
-                page_count = self.converter.convert_to_preview_pdf(
-                    raw_abs,
-                    preview_abs,
-                    cloud_auth_token=cloud_auth_token,
-                )
-            except AppError as exc:
-                preview_abs.unlink(missing_ok=True)
-                preview_status = "preview_failed"
-                preview_error = exc.message
-                page_count = 0
+            if markdown:
+                # Validate the staged file before storing it. A continuous note has one logical page.
+                pages = extract_pages_text(src_path, preview_abs, self.llm_router)
+                page_count = 1
+                shutil.copy2(src_path, raw_abs)
+            else:
+                shutil.copy2(src_path, raw_abs)
+                self.store.update_task(task_id, status="running", progress_pct=35, stage="converting_pdf")
+                try:
+                    page_count = self.converter.convert_to_preview_pdf(
+                        raw_abs, preview_abs, cloud_auth_token=cloud_auth_token,
+                    )
+                except AppError as exc:
+                    preview_abs.unlink(missing_ok=True)
+                    preview_status = "preview_failed"
+                    preview_error = exc.message
+                    page_count = 0
+                self.store.update_task(task_id, status="running", progress_pct=55, stage="parsing_text")
+                pages = extract_pages_text(raw_abs, preview_abs, self.llm_router)
 
-            self.store.update_task(task_id, status="running", progress_pct=55, stage="parsing_text")
-            pages = extract_pages_text(raw_abs, preview_abs, self.llm_router)
-            sample_text = "\n".join(str(p["text"]) for p in pages[:3])
-
+            sample_text = "\n".join(str(p["text"])[:1500] for p in pages[:3])[:1500]
             self.store.update_task(task_id, status="running", progress_pct=70, stage="classifying")
+            chapters = self.store.list_chapters(subject_id)
             inferred_cat, inferred_ch = self.llm_router.classify_material(orig_name, sample_text, chapters)
-            final_cat = category_override if category_override in VALID_CATEGORIES else inferred_cat
+            final_cat = inferred_cat
             final_ch = chapter_id or inferred_ch
+            if folders is not None:
+                for folder in reversed(folders):
+                    hint = category_hint(folder, exact=True)
+                    if hint:
+                        final_cat = hint
+                        break
+                if not chapter_id:
+                    titles = folder_chapters(folders)
+                    if not titles and not inferred_ch:
+                        titles = document_chapter(orig_name, sample_text)
+                    if titles:
+                        final_ch = self.store.ensure_chapter_path(subject_id, titles)
+            if category_override in VALID_CATEGORIES:
+                final_cat = category_override
 
             self.store.create_material(
                 material_id=material_id,
@@ -218,7 +239,7 @@ class IngestionPipeline:
                     embeddings=embeddings,
                 )
 
-            if final_cat == "exam_paper" and preview_status == "ready" and preview_abs.exists():
+            if not markdown and final_cat == "exam_paper" and preview_status == "ready" and preview_abs.exists():
                 self.store.update_task(task_id, status="running", progress_pct=92, stage="splitting_questions")
                 self.question_splitter.process_exam_material(
                     subject_id=subject_id,
@@ -240,4 +261,8 @@ class IngestionPipeline:
         if self.embedding_client._embed_fn is None and not token:
             # Offline / unauthenticated local fallback: skip remote embeddings while preserving FTS5 index.
             return None
-        return self.embedding_client.embed_texts(texts, cloud_auth_token=cloud_auth_token)
+        try:
+            return self.embedding_client.embed_texts(texts, cloud_auth_token=cloud_auth_token)
+        except AppError:
+            # Preserve full-text search even when the optional vector proxy is unavailable.
+            return None

@@ -56,7 +56,7 @@ describe("Workspace UX fixes: Category Tree, Batch Upload, Double-Click Preview 
     vi.unstubAllGlobals();
   });
 
-  it("1. Groups materials by 5 categories, hides empty ones, sorts naturally, and toggles collapse via chevron & double-click", async () => {
+  it("1. Groups materials by category, hides empty ones, sorts naturally, and toggles collapse via chevron & double-click", async () => {
     const materials: MaterialItem[] = [
       {
         material_id: "mat_s3",
@@ -453,5 +453,41 @@ describe("Workspace UX fixes: Category Tree, Batch Upload, Double-Click Preview 
     expect(leftPane).toHaveStyle({ width: "20%" });
     expect(middlePane).toHaveStyle({ width: "40%" });
     expect(rightPane).toHaveStyle({ width: "40%" });
+  });
+  it("imports nested Markdown files, skips unrelated files and opens a safe native preview", async () => {
+    const paths: string[] = [];
+    const note = { material_id: "md_1", category: "notes", filename: "复习总结.MD", chapter_id: "c1",
+      status: "ready", page_count: 1 };
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.endsWith("/materials") && init?.method === "POST") {
+        paths.push(String((init.body as FormData).get("relative_path")));
+        return jsonResponse({ task_id: "t1", status: "pending" }, 202);
+      }
+      if (url.endsWith("/tasks/t1")) return jsonResponse({ task_id: "t1", status: "done" });
+      if (url.endsWith("/materials")) return jsonResponse({ materials: paths.length ? [note] : [] });
+      if (url.endsWith("/chapters")) return jsonResponse({ chapters: paths.length
+        ? [{ title: "第一章", order_no: 1, chapter_id: "c1" }] : [] });
+      if (url.endsWith("/files/preview/md_1")) {
+        return new Response("# 测试笔记\n\n|a|b|\n|---|---|\n|1|2|\n\n![外链](https://example.org/img)\n\n```html\n<b>code</b>\n```");
+      }
+      throw new Error(url);
+    }));
+    render(<Workspace subject={subject} offlineMode={false} llmSettings={llmSettings} />);
+    const input = screen.getByTestId("upload-folder-input");
+    expect(input).toHaveAttribute("webkitdirectory");
+    const files = ["复习总结.MD", ".hidden.md", "other.exe"].map((name) => {
+      const file = new File(["test"], name);
+      return Object.defineProperty(file, "webkitRelativePath", { value: "课程/第一章/" + name });
+    });
+    fireEvent.change(input, { target: { files } });
+    const preview = await screen.findByTestId("markdown-preview-pane");
+    expect(paths).toEqual(["课程/第一章/复习总结.MD"]);
+    expect(screen.getByTestId("chapter-node-c1")).toHaveTextContent("第一章");
+    expect(screen.getByTestId("category-folder-notes")).toHaveTextContent("笔记 (1)");
+    expect(await within(preview).findByRole("table")).toBeInTheDocument();
+    expect(preview.querySelector("img")).toBeNull();
+    expect(preview.querySelector("code")).toHaveTextContent("<b>code</b>");
+    fireEvent.click(within(preview).getByText("源码"));
+    expect(preview).toHaveTextContent("# 测试笔记");
   });
 });

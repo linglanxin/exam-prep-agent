@@ -8,6 +8,7 @@ import httpx
 
 from app.core.crypto import SecretBox
 from app.core.errors import AppError
+from app.core.material_organization import local_category
 from app.db.local_store import LocalStore
 
 PROVIDER_DEFAULTS: dict[str, dict[str, Any]] = {
@@ -370,7 +371,7 @@ class LLMRouter:
             return resp.json()["choices"][0]["message"]["content"]
 
     def classify_material(self, filename: str, sample_text: str, chapters: list[dict[str, Any]]) -> tuple[str, str | None]:
-        """Classify material into 4 categories and match a chapter_id (Mode B heuristic if no API key)."""
+        """Classify material into 6 categories and match a chapter_id (Mode B heuristic if no API key)."""
         cfg = self.load_runtime_config()
         if cfg.api_key or self._completion_fn is not None:
             chapter_desc = "\n".join(f"- {ch['chapter_id']}: {ch['title']}" for ch in chapters) or "(暂无章节)"
@@ -378,32 +379,25 @@ class LLMRouter:
                 f"文件名: {filename}\n"
                 f"可选章节:\n{chapter_desc}\n"
                 f"正文片段:\n{sample_text[:1500]}\n\n"
-                '请严格输出 JSON: {"category": "textbook|slides|exam_paper|examples|syllabus", "chapter_id": "<id或null>"}'
+                '请严格输出 JSON: {"category": "textbook|slides|exam_paper|examples|syllabus|notes", "chapter_id": "<id或null>"}'
             )
-            raw = self.complete_fast("你是大学课程资料分类助手，只输出合法 JSON。", prompt)
+            try:
+                raw = self.complete_fast("你是大学课程资料分类助手，课程总结归为 notes，只输出合法 JSON。", prompt)
+            except AppError:
+                raw = ""
             match = re.search(r"\{.*\}", raw, re.DOTALL)
             if match:
                 try:
                     parsed = json.loads(match.group(0))
-                    cat = parsed.get("category")
-                    cid = parsed.get("chapter_id")
+                    cat = parsed.get("category") if isinstance(parsed, dict) else None
+                    cid = parsed.get("chapter_id") if isinstance(parsed, dict) else None
                     valid_cids = {ch["chapter_id"] for ch in chapters}
                     if cat in VALID_CATEGORIES:
-                        return cat, cid if cid in valid_cids else None
+                        return cat, cid if isinstance(cid, str) and cid in valid_cids else None
                 except json.JSONDecodeError:
                     pass
 
-        lower = (filename + " " + sample_text[:400]).lower()
-        category = "slides"
-        if any(k in lower for k in ("试卷", "真题", "期中", "期末", "模拟卷", "exam", "quiz")):
-            category = "exam_paper"
-        elif any(k in lower for k in ("例题", "习题", "作业", "练习", "题解", "homework", "exercise", "example")):
-            category = "examples"
-        elif any(k in lower for k in ("考纲", "大纲", "提纲", "考点", "复习重点", "笔记", "总结", "syllabus", "outline", "notes", "summary")):
-            category = "syllabus"
-        elif any(k in lower for k in ("教材", "课本", "textbook", "出版社")):
-            category = "textbook"
-
+        category = local_category(filename, sample_text)
         matched_cid = None
         for ch in chapters:
             if ch["title"] and ch["title"] in (filename + " " + sample_text[:600]):

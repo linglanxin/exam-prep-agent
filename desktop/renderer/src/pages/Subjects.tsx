@@ -1,4 +1,4 @@
-import { BookMarked, Camera, FileText, Hash, ListChecks, PenLine, Plus, QrCode, Upload, X } from "lucide-react";
+import { ArrowUpRight, Search, BookMarked, Camera, FileText, Hash, ListChecks, PenLine, Plus, QrCode, Upload, X } from "lucide-react";
 import { FormEvent, useEffect, useRef, useState } from "react";
 import { ApiClientError, api } from "@/lib/api";
 import type { SubjectItem } from "@/lib/types";
@@ -10,41 +10,11 @@ interface SubjectsProps {
 
 type CreateTab = "manual" | "isbn" | "scan" | "toc_photo";
 
-const SHELF_TINTS = [
-  {
-    bar: "bg-clay-500",
-    cover: "bg-clay-100/75",
-    glyph: "text-clay-800/65",
-    pill: "border-clay-200 bg-paper/90 text-clay-800",
-  },
-  {
-    bar: "bg-ochre-500",
-    cover: "bg-ochre-100/75",
-    glyph: "text-ochre-700/65",
-    pill: "border-ochre-200 bg-paper/90 text-ochre-700",
-  },
-  {
-    bar: "bg-sage-500",
-    cover: "bg-sage-100/80",
-    glyph: "text-sage-700/65",
-    pill: "border-sage-200 bg-paper/90 text-sage-700",
-  },
-  {
-    bar: "bg-plum-500",
-    cover: "bg-plum-100/80",
-    glyph: "text-plum-700/65",
-    pill: "border-plum-100 bg-paper/90 text-plum-700",
-  },
-  {
-    bar: "bg-coral-500",
-    cover: "bg-coral-100/75",
-    glyph: "text-coral-600/65",
-    pill: "border-coral-200 bg-paper/90 text-coral-600",
-  },
-];
+const COVER_COLORS = ["bg-clay-700", "bg-[#96522F]", "bg-[#455977]", "bg-[#626C3F]", "bg-[#76455C]"];
 
 export function Subjects({ offlineMode, onSelectSubject }: SubjectsProps) {
   const [subjects, setSubjects] = useState<SubjectItem[]>([]);
+  const [filter, setFilter] = useState("");
   const [showModal, setShowModal] = useState(false);
   const [tab, setTab] = useState<CreateTab>("isbn");
   const [name, setName] = useState("");
@@ -179,13 +149,24 @@ export function Subjects({ offlineMode, onSelectSubject }: SubjectsProps) {
     }
   }
 
+  const filtered = subjects.filter((sub) =>
+    [sub.name, sub.book_title].some((value) => (value || "").toLowerCase().includes(filter.trim().toLowerCase()))
+  );
+
   return (
-    <div className="mx-auto max-w-[1200px] px-8 py-8">
+    <div className="mx-auto max-w-[1164px] px-8 py-10">
       <div className="mb-6 flex items-end justify-between gap-4">
         <div>
           <h1 className="font-serif text-[26px] font-semibold leading-tight text-ink-900">学科广场</h1>
-          <p className="mt-1 text-sm text-ink-500">所有课程资料、预览 PDF 与题库均严格隔离并存储在你的本机硬盘</p>
+          <p className="mt-1 text-sm text-ink-500">{subjects.length ? `共 ${subjects.length} 门课程，${subjects.reduce((n, sub) => n + (sub.material_count ?? 0), 0)} 份资料` : "从一门课程开始，整理本学期的复习资料。"}</p>
         </div>
+        {subjects.length > 0 && (
+          <label className="relative ml-auto">
+            <Search className="absolute left-3 top-2.5 h-4 w-4 text-ink-400" />
+            <input aria-label="搜索课程" className="input !h-9 pl-9" placeholder="按课程或教材查找"
+              type="search" value={filter} onChange={(event) => setFilter(event.target.value)} />
+          </label>
+        )}
         <button
           type="button"
           disabled={offlineMode}
@@ -201,82 +182,44 @@ export function Subjects({ offlineMode, onSelectSubject }: SubjectsProps) {
       </div>
 
       {subjects.length === 0 ? (
-        <div className="card border-dashed border-line-strong bg-paper/70 py-16 text-center">
-          <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-xl bg-clay-50 text-clay-500">
-            <BookMarked className="h-6 w-6" />
+        <div className="grid overflow-hidden rounded-xl border border-line bg-paper md:grid-cols-2">
+          <div className="login-scene min-h-64 !bg-left" aria-hidden="true" />
+          <div className="flex flex-col justify-center p-10">
+            <BookMarked className="mb-5 h-7 w-7 text-clay-500" />
+            <h2 className="text-[22px] font-bold">把一学期的资料放进课程</h2>
+            <p className="mt-3 text-sm leading-7 text-ink-600">
+              点击「新建课程」，手动填写课程名，或用 ISBN、教材目录建课。进入工作台后，直接拖入整个文件夹就能按章节整理课件和 Markdown 笔记。
+            </p>
           </div>
-          <p className="font-serif text-[18px] font-semibold text-ink-800">尚未创建任何复习课程</p>
-          <p className="mt-1.5 text-xs text-ink-500">
-            点击右上角「+ 新建课程」，支持扫 ISBN、拍教材目录页或手动建课
-          </p>
         </div>
       ) : (
-        <div className="grid grid-cols-[repeat(auto-fill,minmax(268px,1fr))] gap-5">
-          {subjects.map((sub, idx) => {
-            const tint = SHELF_TINTS[idx % SHELF_TINTS.length];
-            const firstChar = (sub.name || "课").trim().slice(0, 1);
+        <div className="grid grid-cols-12 gap-4">
+          {filtered.map((sub) => {
+            const cover = COVER_COLORS[Array.from(sub.name).reduce((n, c) => n + c.charCodeAt(0), 0) % COVER_COLORS.length];
             return (
-              <button
-                key={sub.subject_id}
-                type="button"
-                onClick={() => onSelectSubject(sub)}
-                className="card card-hover group relative flex cursor-pointer flex-col overflow-hidden p-5 text-left"
-              >
-                <div className={`-mx-5 -mt-5 h-1 ${tint.bar}`} />
-                <div
-                  className={`-mx-5 mb-4 flex h-24 items-end justify-between border-b border-line-soft px-5 pb-3 ${tint.cover}`}
-                >
-                  <span className={`select-none font-serif text-[42px] font-semibold leading-none ${tint.glyph}`}>
-                    {firstChar}
-                  </span>
-                  <span className={`pill h-5 px-2 ${tint.pill}`}>
-                    {sub.chapter_count ?? 0} 章
-                  </span>
-                </div>
-
-                <h3 className="font-serif text-[18px] font-semibold leading-snug text-ink-900 transition-colors group-hover:text-clay-700">
-                  {sub.name}
-                </h3>
-
-                {sub.book_title ? (
-                  <p className="mt-1 truncate text-xs text-ink-500" title={sub.book_title}>
-                    教材：{sub.book_title}
-                  </p>
-                ) : (
-                  <p className="mt-1 text-xs text-ink-400">未关联参考教材</p>
-                )}
-
-                <div className="mt-auto pt-4">
-                  <div className="flex items-center gap-4 border-t border-line-soft pt-3 text-xs text-ink-600">
-                    <span className="inline-flex items-center gap-1 tabular-nums">
-                      <FileText className="h-3.5 w-3.5 text-ink-400" />
-                      课件资料：{sub.material_count ?? 0}
-                    </span>
-                    <span className="inline-flex items-center gap-1 tabular-nums">
-                      <ListChecks className="h-3.5 w-3.5 text-ink-400" />
-                      题库题目：{sub.question_count ?? 0}
-                    </span>
+              <button type="button" key={sub.subject_id} onClick={() => onSelectSubject(sub)}
+                className="card card-hover group col-span-12 flex min-w-0 items-center gap-5 p-5 text-left md:col-span-6">
+                <span aria-hidden="true" className={cover + " relative grid h-[108px] w-20 shrink-0 place-items-center rounded-r-md rounded-l-sm border-b-4 border-black/15 pl-1.5 font-serif text-[32px] text-white"}>
+                  <span className="absolute inset-y-0 left-1.5 w-px bg-white/30" />
+                  <span className="absolute right-3 top-0 h-5 w-2.5 bg-[#edc37d]" />
+                  {Array.from(sub.name)[0]}
+                </span>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center justify-between gap-3">
+                    <h3 className="truncate text-lg font-semibold group-hover:text-clay-600" title={sub.name}>{sub.name}</h3>
+                    <ArrowUpRight size={18} className="shrink-0 text-ink-400 group-hover:text-clay-600" />
+                  </div>
+                  <p className="mt-1 truncate text-[13px] text-ink-500">{sub.book_title || "未关联参考教材"}</p>
+                  <div className="mt-4 flex gap-5 border-t border-line-soft pt-3 text-xs tabular-nums text-ink-600">
+                    <span className="flex items-center gap-1.5"><BookMarked size={14} />{sub.chapter_count ?? 0} 章</span>
+                    <span className="flex items-center gap-1.5"><FileText size={14} />{sub.material_count ?? 0} 份资料</span>
+                    <span className="flex items-center gap-1.5"><ListChecks size={14} />{sub.question_count ?? 0} 道题</span>
                   </div>
                 </div>
               </button>
             );
           })}
-
-          <button
-            type="button"
-            disabled={offlineMode}
-            onClick={() => {
-              setShowModal(true);
-              setNotice(null);
-            }}
-            className="flex min-h-[216px] flex-col items-center justify-center gap-2 rounded-lg border-2 border-dashed border-line-strong bg-transparent p-5 text-ink-500 transition duration-200 ease-soft hover:border-clay-300 hover:bg-clay-50/50 hover:text-clay-600 disabled:cursor-not-allowed disabled:opacity-45"
-          >
-            <span className="flex h-10 w-10 items-center justify-center rounded-full border border-line-strong bg-paper/80">
-              <Plus className="h-5 w-5" />
-            </span>
-            <span className="font-serif text-[15px] font-medium">新建一门复习课程</span>
-            <span className="text-2xs text-ink-400">扫 ISBN · 拍目录页 · 手动建课</span>
-          </button>
+          {!filtered.length && <p className="col-span-full py-12 text-center text-ink-500">没有找到匹配的课程或教材</p>}
         </div>
       )}
 

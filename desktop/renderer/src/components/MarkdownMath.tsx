@@ -2,6 +2,7 @@ import DOMPurify from "dompurify";
 import ReactMarkdown from "react-markdown";
 import rehypeKatex from "rehype-katex";
 import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
+import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import type { CitationSource } from "@/lib/types";
 
@@ -11,6 +12,7 @@ interface MarkdownMathProps {
   activeRefId?: string | null;
   onCitationClick?: (source: CitationSource) => void;
   className?: string;
+  documentMode?: boolean;
   inline?: boolean;
 }
 
@@ -72,10 +74,12 @@ export function MarkdownMath({
   activeRefId = null,
   onCitationClick,
   className = "",
+  documentMode = false,
   inline = false,
 }: MarkdownMathProps) {
   const sourceById = new Map(sources.map((s) => [s.ref_id, s]));
-  const safeContent = injectStructuredCitations(sanitizeRawMarkdown(content), sources);
+  // Parse documents as Markdown first so literal HTML inside code fences survives.
+  const safeContent = documentMode ? content : injectStructuredCitations(sanitizeRawMarkdown(content), sources);
   const Wrapper = inline ? "span" : "div";
 
   return (
@@ -83,9 +87,12 @@ export function MarkdownMath({
       className={`markdown-body ${inline ? "markdown-inline inline" : ""} text-inherit ${className}`.trim()}
     >
       <ReactMarkdown
-        remarkPlugins={[remarkMath]}
+        skipHtml={documentMode}
+        remarkPlugins={documentMode ? [remarkGfm, remarkMath] : [remarkMath]}
         rehypePlugins={[rehypeKatex, [rehypeSanitize, katexSanitizeSchema]]}
         components={{
+          // Never fetch a tracking image or a local relative path from an imported note.
+          ...(documentMode ? { img: ({ alt }: { alt?: string }) => <span>[图片 · {alt || "未加载"}]</span> } : {}),
           ...(inline ? { p: ({ children }) => <span>{children}</span> } : {}),
           a: ({ href, children }) => {
             if (href && href.startsWith("#cite-")) {

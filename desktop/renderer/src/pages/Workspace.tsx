@@ -27,8 +27,9 @@ import { MarkdownMath } from "@/components/MarkdownMath";
 import {
   MaterialContextMenu,
   ORDERED_CATEGORIES,
-  normalizeDisplayCategory,
 } from "@/components/MaterialContextMenu";
+import { MarkdownPreviewPane } from "@/components/MarkdownPreviewPane";
+import { ACCEPT_MATERIALS, droppedFiles, isMarkdown, prepareFiles, type ImportFile } from "@/lib/materialFiles";
 import { PdfPreviewPane } from "@/components/PdfPreviewPane";
 import { ApiClientError, api } from "@/lib/api";
 import type {
@@ -236,7 +237,12 @@ export function Workspace({ subject, offlineMode, llmSettings }: WorkspaceProps)
   const workbenchRef = useRef<HTMLDivElement | null>(null);
   const chatEndRef = useRef<HTMLDivElement | null>(null);
   const resizeCleanupRef = useRef<(() => void) | null>(null);
-  const uploadQueueRef = useRef<File[]>([]);
+  const uploadQueueRef = useRef<ImportFile[]>([]);
+  const skippedRef = useRef(0);
+  const [importSummary, setImportSummary] = useState("");
+  const queryInput = useRef<HTMLTextAreaElement>(null);
+  const folderInput = useRef<HTMLInputElement>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
   const uploadWorkerRunningRef = useRef<boolean>(false);
   const activeMaterialIdRef = useRef<string | null>(null);
 
@@ -299,6 +305,10 @@ export function Workspace({ subject, offlineMode, llmSettings }: WorkspaceProps)
     void refreshChapters();
   }, [subject.subject_id]);
 
+  const batchPercent = batchProgress
+    ? Math.round(100 * (batchProgress.current - 1 + (task?.progress_pct ?? 0) / 100) / batchProgress.total)
+    : 0;
+
   const groupedCategories = useMemo(() => {
     const buckets: Record<MaterialCategory, MaterialItem[]> = {
       textbook: [],
@@ -309,7 +319,7 @@ export function Workspace({ subject, offlineMode, llmSettings }: WorkspaceProps)
       notes: [],
     };
     for (const m of materials) {
-      const cat = normalizeDisplayCategory(m.category);
+      const cat = m.category;
       if (buckets[cat]) {
         buckets[cat].push(m);
       } else {
@@ -330,11 +340,7 @@ export function Workspace({ subject, offlineMode, llmSettings }: WorkspaceProps)
     for (let i = 0; i < 180; i++) {
       const st = await api.getTaskStatus(taskId);
       setTask(st);
-      if (st.status === "done") {
-        await refreshMaterials();
-        return st;
-      }
-      if (st.status === "failed") {
+      if (st.status === "done" || st.status === "failed") {
         return st;
       }
       await new Promise((r) => setTimeout(r, 400));
@@ -352,31 +358,35 @@ export function Workspace({ subject, offlineMode, llmSettings }: WorkspaceProps)
 
     try {
       while (uploadQueueRef.current.length > 0) {
-        const file = uploadQueueRef.current.shift()!;
+        const { file, relativePath } = uploadQueueRef.current.shift()!;
+        const filename = relativePath || file.name;
         const currentIndex = completed + 1;
         const total = completed + 1 + uploadQueueRef.current.length;
 
+        setTask(null);
         setBatchProgress({
           total,
           current: currentIndex,
-          currentFilename: file.name,
+          currentFilename: filename,
           succeeded,
           failed: [...failed],
         });
 
         if (file.size > 50 * 1024 * 1024) {
-          failed.push({ filename: file.name, reason: "单文件或压缩包不能超过 50MB" });
+          failed.push({ filename, reason: "单文件或压缩包不能超过 50MB" });
           completed += 1;
           continue;
         }
 
         try {
-          const started = await api.uploadMaterial(subject.subject_id, file);
+          const started = await api.uploadMaterial(subject.subject_id, file, undefined, undefined, relativePath);
           setTask(started);
           const finalTask = await pollTaskUntilDone(started.task_id);
-          if (finalTask?.status === "failed") {
+          if (!finalTask) {
+            failed.push({ filename, reason: "等待超时，请稍后查看资料库" });
+          } else if (finalTask.status === "failed") {
             failed.push({
-              filename: file.name,
+              filename,
               reason: finalTask.error?.message || "解析入库失败",
             });
           } else {
@@ -384,14 +394,17 @@ export function Workspace({ subject, offlineMode, llmSettings }: WorkspaceProps)
           }
         } catch (err: unknown) {
           failed.push({
-            filename: file.name,
+            filename,
             reason: err instanceof ApiClientError ? err.message : "上传失败",
           });
         }
         completed += 1;
       }
 
-      await refreshMaterials();
+      setImportSummary(`已导入 ${succeeded} 个文件` + (skippedRef.current ? `，跳过 ${skippedRef.current} 个` : ""));
+      skippedRef.current = 0;
+      void refreshChapters();
+      void refreshMaterials();
       if (failed.length > 0) {
         const previewErrs = failed
           .slice(0, 3)
@@ -409,8 +422,16 @@ export function Workspace({ subject, offlineMode, llmSettings }: WorkspaceProps)
     }
   }
 
-  function enqueueFilesUpload(files: File[]) {
-    if (offlineMode || files.length === 0) return;
+  function enqueueFilesUpload(entries: ImportFile[]) {
+    if (offlineMode) return;
+    const { usable: files, skipped } = prepareFiles(entries);
+    if (!files.length) {
+      setImportSummary("没有可导入的资料，请检查文件格式");
+      return;
+    }
+    setImportSummary("");
+    setTask(null);
+    skippedRef.current += skipped;
     setErrorBanner(null);
     uploadQueueRef.current.push(...files);
     if (uploadWorkerRunningRef.current) {
@@ -427,13 +448,22 @@ export function Workspace({ subject, offlineMode, llmSettings }: WorkspaceProps)
     void processUploadQueue();
   }
 
-  function handleDrop(e: DragEvent<HTMLDivElement>) {
+  function handleSelection(e: React.ChangeEvent<HTMLInputElement>) {
+    const entries = Array.from(e.target.files || [], (file) => ({
+      file, relativePath: file.webkitRelativePath || undefined,
+    }));
+    e.target.value = "";
+    if (entries.length) enqueueFilesUpload(entries);
+  }
+
+  async function handleDrop(e: DragEvent<HTMLDivElement>) {
     e.preventDefault();
     setIsDragging(false);
     if (offlineMode) return;
-    const files = Array.from(e.dataTransfer.files ?? []);
-    if (files.length > 0) {
-      enqueueFilesUpload(files);
+    try {
+      enqueueFilesUpload(await droppedFiles(e.dataTransfer));
+    } catch {
+      setErrorBanner("无法读取拖入的文件夹，请用「导入文件夹」重新选择。");
     }
   }
 
@@ -445,7 +475,9 @@ export function Workspace({ subject, offlineMode, llmSettings }: WorkspaceProps)
       const started = await api.importMaterialFromUrl(subject.subject_id, urlInput.trim());
       setUrlInput("");
       setTask(started);
-      await pollTaskUntilDone(started.task_id);
+      const result = await pollTaskUntilDone(started.task_id);
+      if (!result) setErrorBanner("等待超时，请稍后查看资料库");
+      await refreshMaterials();
     } catch (err: unknown) {
       setErrorBanner(err instanceof ApiClientError ? err.message : "公开链接导入失败");
     }
@@ -757,13 +789,13 @@ export function Workspace({ subject, offlineMode, llmSettings }: WorkspaceProps)
       <aside
         data-testid="workspace-pane-left"
         style={{ width: `${paneWidths.leftPct}%` }}
-        className="flex min-w-0 shrink-0 flex-col bg-canvas"
+        className="flex min-w-0 shrink-0 flex-col overflow-y-auto bg-canvas"
       >
         <div className="flex h-12 shrink-0 flex-col justify-center border-b border-line bg-paper/75 px-3.5">
           <p className="truncate font-serif text-[15px] font-semibold leading-tight text-ink-900">
             {subject.name}
           </p>
-          <p className="text-2xs text-ink-500">本地资料库与章节知识树</p>
+          <p className="text-2xs text-ink-500">{materials.length} 份资料 · {chapters.length} 个章节</p>
         </div>
 
         <div className="border-b border-line px-3 py-2.5">
@@ -782,7 +814,7 @@ export function Workspace({ subject, offlineMode, llmSettings }: WorkspaceProps)
               )}
               <span>导入资料</span>
             </button>
-            <span className="text-[10px] text-ink-400">多选 / 拖拽 / 链接</span>
+            <span className="text-[11px] text-ink-500">单个文件 ≤ 50 MB</span>
           </div>
 
           {!uploadSectionCollapsed && (
@@ -795,7 +827,7 @@ export function Workspace({ subject, offlineMode, llmSettings }: WorkspaceProps)
                 }}
                 onDragLeave={() => setIsDragging(false)}
                 onDrop={handleDrop}
-                className={`rounded-lg border-[1.5px] border-dashed p-3 text-center text-xs transition ${
+                className={`rounded-lg border border-dashed p-2 text-center text-xs transition ${
                   offlineMode
                     ? "border-line bg-sunken/60 text-ink-400"
                     : isDragging
@@ -803,26 +835,26 @@ export function Workspace({ subject, offlineMode, llmSettings }: WorkspaceProps)
                     : "border-line-strong bg-paper/70 text-ink-600 hover:border-clay-300 hover:bg-clay-50/40"
                 }`}
               >
-                <UploadCloud className={`mx-auto mb-1 h-5 w-5 ${offlineMode ? "text-ink-300" : "text-clay-400"}`} />
-                <label className={offlineMode ? "cursor-not-allowed" : "block cursor-pointer font-medium text-ink-700"}>
-                  {offlineMode ? "离线模式禁止上传" : "拖拽或点击多选课件 / ≤50MB .zip"}
-                  <input
-                    type="file"
-                    multiple
-                    accept=".pdf,.pptx,.ppt,.docx,.doc,.png,.jpg,.jpeg,.zip"
-                    disabled={offlineMode}
-                    data-testid="upload-material-input"
-                    className="hidden"
-                    onChange={(e) => {
-                      const files = Array.from(e.target.files ?? []);
-                      e.target.value = "";
-                      if (files.length > 0) {
-                        enqueueFilesUpload(files);
-                      }
-                    }}
-                  />
-                </label>
+                <div className="flex flex-wrap justify-center gap-1.5">
+                  <button type="button" disabled={offlineMode} className="btn-primary btn-sm flex-1 whitespace-nowrap !px-1 !text-xs"
+                    onClick={() => folderInput.current?.click()}>
+                    <FolderOpen size={15} /> 导入文件夹
+                  </button>
+                  <button type="button" disabled={offlineMode} className="btn-secondary btn-sm flex-1 whitespace-nowrap !px-1 !text-xs"
+                    onClick={() => fileInput.current?.click()}>
+                    <UploadCloud size={15} /> 选文件
+                  </button>
+                </div>
+                <input ref={fileInput} type="file" multiple accept={ACCEPT_MATERIALS} disabled={offlineMode}
+                  data-testid="upload-material-input" className="hidden" onChange={handleSelection} />
+                <input ref={folderInput} type="file" multiple {...{ webkitdirectory: "" }} disabled={offlineMode}
+                  data-testid="upload-folder-input" className="hidden" onChange={handleSelection} />
+                <p className="mt-2 text-[11px] leading-5">
+                  {offlineMode ? "离线模式禁止上传" : "拖入文件夹，自动创建章节并分类"}
+                  <br />MD · PDF · PPT · Word · 图片 · ZIP
+                </p>
               </div>
+              {importSummary && <p role="status" className="text-xs text-clay-700">{importSummary}</p>}
 
               <form onSubmit={handleUrlImport} className="flex gap-1.5">
                 <div className="relative flex-1">
@@ -855,21 +887,21 @@ export function Workspace({ subject, offlineMode, llmSettings }: WorkspaceProps)
                       正在导入 {batchProgress.current} / {batchProgress.total}：{batchProgress.currentFilename}
                     </span>
                     <span className="shrink-0 font-mono text-clay-700">
-                      {Math.round((batchProgress.current / Math.max(1, batchProgress.total)) * 100)}%
+                      {batchPercent}%
                     </span>
                   </div>
                   <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-sunken">
                     <div
                       className="h-full bg-clay-400 transition-[width] duration-300"
                       style={{
-                        width: `${Math.round((batchProgress.current / Math.max(1, batchProgress.total)) * 100)}%`,
+                        width: `${batchPercent}%`,
                       }}
                     />
                   </div>
                 </div>
               )}
 
-              {task && (
+              {task && !batchProgress && task.status !== "done" && (
                 <div data-testid="async-task-progress" className="card p-2.5 text-[11px]">
                   <div className="flex justify-between font-medium text-ink-700">
                     <span className="text-ink-600">阶段：{task.stage}</span>
@@ -880,8 +912,6 @@ export function Workspace({ subject, offlineMode, llmSettings }: WorkspaceProps)
                       className={`h-full transition-[width] duration-300 ${
                         task.status === "failed"
                           ? "bg-cinnabar-500"
-                          : task.status === "done"
-                          ? "bg-sage-500"
                           : "bg-clay-400"
                       }`}
                       style={{ width: `${task.progress_pct}%` }}
@@ -894,7 +924,7 @@ export function Workspace({ subject, offlineMode, llmSettings }: WorkspaceProps)
           )}
         </div>
 
-        <div className="flex-1 space-y-3 overflow-y-auto p-3">
+        <div className="space-y-4 p-3">
           {/* Visual Collapsible Chapter Tree Section */}
           <div>
             <div className="mb-1.5 flex items-center justify-between">
@@ -1101,22 +1131,30 @@ export function Workspace({ subject, offlineMode, llmSettings }: WorkspaceProps)
         />
       </div>
 
-      {/* Middle Column: PDF Preview */}
+      {/* Native Markdown or paginated PDF */}
       <section
         data-testid="workspace-pane-middle"
         style={{ width: `${paneWidths.middlePct}%` }}
         className="min-w-0 shrink-0"
       >
-        <PdfPreviewPane
-          material={activeMaterial}
-          targetPage={previewPage}
-          previewVersion={previewVersion}
-          citationJumpKey={citationJumpKey}
-          regenerating={Boolean(activeMaterial && regeneratingId === activeMaterial.material_id)}
-          onPageChange={setPreviewPage}
-          onRetryConvert={(m) => void handleRegeneratePreview(m)}
-          onOpenRawFile={(m) => void handleOpenRawFile(m)}
-        />
+        {activeMaterial && isMarkdown(activeMaterial.filename) ? (
+          <MarkdownPreviewPane
+            key={[activeMaterial.material_id, previewVersion, citationJumpKey].join("-")}
+            material={activeMaterial}
+            onOpenRaw={() => void handleOpenRawFile(activeMaterial)}
+          />
+        ) : (
+          <PdfPreviewPane
+            material={activeMaterial}
+            targetPage={previewPage}
+            previewVersion={previewVersion}
+            citationJumpKey={citationJumpKey}
+            regenerating={Boolean(activeMaterial && regeneratingId === activeMaterial.material_id)}
+            onPageChange={setPreviewPage}
+            onRetryConvert={(m) => void handleRegeneratePreview(m)}
+            onOpenRawFile={(m) => void handleOpenRawFile(m)}
+          />
+        )}
       </section>
 
       {/* Middle/Right Resizable Divider */}
@@ -1172,7 +1210,7 @@ export function Workspace({ subject, offlineMode, llmSettings }: WorkspaceProps)
           </div>
           <div className="flex min-w-0 items-center gap-2">
             <span className="truncate text-2xs text-ink-500">
-              {chatMode === "concept" ? "严格本校口径 · 未命中强制联网核实" : "查本校 → 静默搜题 → 定理推演"}
+              {chatMode === "concept" ? "优先检索课程资料" : "结合资料逐步解题"}
             </span>
             {messages.length > 0 && (
               <button
@@ -1191,16 +1229,25 @@ export function Workspace({ subject, offlineMode, llmSettings }: WorkspaceProps)
 
         <div className="flex-1 space-y-6 overflow-y-auto px-5 py-5">
           {messages.length === 0 && (
-            <div className="card bg-raised/75 p-5 text-xs leading-relaxed text-ink-600">
-              <div className="mb-2 flex items-center gap-2">
-                <span className="flex h-7 w-7 items-center justify-center rounded-md bg-clay-50 text-clay-600">
-                  <Sparkles className="h-3.5 w-3.5" />
-                </span>
-                <span className="font-serif text-[16px] font-semibold text-ink-900">本校助教工作台</span>
-              </div>
-              <p className="leading-relaxed text-ink-600">
-                支持直接粘贴题目截图、KaTeX 公式渲染与结构化 <span className="cite !mx-0.5">[S1]</span> 页码跳转。未配置 API Key 时，可点击下方「一键复制打包提示词（模式 B）」零门槛使用。
+            <div className="mx-auto max-w-md pt-[10%]">
+              <Sparkles className="mb-4 h-6 w-6 text-clay-500" />
+              <h2 className="text-[22px] font-bold">{chatMode === "concept" ? "想弄懂哪个知识点？" : "哪一步卡住了？"}</h2>
+              <p className="mt-2 text-[13px] leading-6 text-ink-500">
+                {llmSettings?.has_api_key ? "输入问题或粘贴截图。点击回答中的引用标记，可直接查看原文。"
+                  : "输入问题后，复制带有课程资料的提示词，粘贴到你常用的 AI 对话中。"}
               </p>
+              <div className="mt-5 divide-y divide-line border-y border-line">
+                {(chatMode === "concept"
+                  ? ["梳理这一章的核心概念", "比较两个容易混淆的知识点", "根据考点出三道自测题"]
+                  : ["解释这道题用到的定理", "只给提示，先不要告诉我答案", "帮我检查解题步骤"]
+                ).map((hint) => (
+                  <button key={hint} type="button" disabled={offlineMode}
+                    className="flex w-full items-center justify-between gap-2 py-3 text-left text-[13px] text-ink-700 transition hover:text-clay-600"
+                    onClick={() => { setQuery(hint + "，"); queryInput.current?.focus(); }}>
+                    {hint}<ArrowUp className="h-4 w-4 rotate-45 text-clay-500" />
+                  </button>
+                ))}
+              </div>
             </div>
           )}
 
@@ -1369,6 +1416,7 @@ export function Workspace({ subject, offlineMode, llmSettings }: WorkspaceProps)
             )}
 
             <textarea
+              ref={queryInput}
               rows={3}
               value={query}
               onPaste={handlePaste}
@@ -1381,7 +1429,7 @@ export function Workspace({ subject, offlineMode, llmSettings }: WorkspaceProps)
               onChange={(e) => setQuery(e.target.value)}
               placeholder={
                 offlineMode
-                  ? "离线模式下已暂停 AI 联网答疑，可继续查看左侧课件与中栏 PDF"
+                  ? "离线模式下已暂停 AI 联网答疑，可继续查看本地课件与笔记"
                   : "输入概念或题目（支持 Ctrl+V 直接粘贴截图）..."
               }
               className="w-full resize-none bg-transparent px-1 py-0.5 text-sm leading-6 text-ink-900 placeholder:text-ink-400 focus:outline-none"
@@ -1391,7 +1439,7 @@ export function Workspace({ subject, offlineMode, llmSettings }: WorkspaceProps)
               <div className="flex flex-wrap items-center gap-1.5">
                 <label className="btn-ghost btn-sm !h-7 cursor-pointer !px-2 !text-xs">
                   <ImagePlus className="h-3.5 w-3.5 text-ink-500" />
-                  拍教材/传图
+                  添加截图
                   <input
                     type="file"
                     accept="image/*"
@@ -1413,7 +1461,7 @@ export function Workspace({ subject, offlineMode, llmSettings }: WorkspaceProps)
                   }`}
                 >
                   <ClipboardCopy className="h-3.5 w-3.5" />
-                  一键复制打包提示词（模式 B）
+                  复制提示词
                 </button>
               </div>
               <button
@@ -1463,7 +1511,7 @@ export function Workspace({ subject, offlineMode, llmSettings }: WorkspaceProps)
                   <h3 className="font-serif text-[17px] font-semibold text-ink-900">确认彻底删除资料？</h3>
                   <p className="mt-1.5 break-all text-xs leading-relaxed text-ink-600">
                     将永久删除「<span className="font-semibold text-ink-900">{deleteTarget.filename}</span>
-                    」及其本地原件、预览 PDF、向量切片与关联题目，此操作不可恢复。
+                    」及其本地原件、预览、向量切片与关联题目，此操作不可恢复。
                   </p>
                 </div>
               </div>

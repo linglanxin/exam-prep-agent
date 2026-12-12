@@ -1,6 +1,6 @@
 {
   "name": "exam-prep-agent-desktop",
-  "version": "1.0.0",
+  "version": "1.0.6",
   "private": true,
   "description": "期末复习 AI 助教 — Windows 桌面端（Electron + React + 本地 FastAPI Sidecar）",
   "main": "electron/dist/main.js",

@@ -10,6 +10,7 @@ from typing import Any
 import sqlite_vec
 
 from app.core.errors import AppError
+from app.core.material_organization import chapter_key
 
 EMBEDDING_DIM = 1024
 
@@ -370,6 +371,28 @@ class LocalStore:
             ).fetchall()
             return [dict(r) for r in rows]
 
+    def ensure_chapter_path(self, subject_id: str, titles: list[str]) -> str | None:
+        """Append missing nodes without replacing existing IDs, associations or manual order."""
+        parent = None
+        with self._lock, self._conn:
+            chapters = self.list_chapters(subject_id)
+            order_no = max((ch["order_no"] for ch in chapters), default=0)
+            for title in titles:
+                key = chapter_key(title)
+                existing = next((ch for ch in chapters if ch["parent_id"] == parent
+                                 and chapter_key(ch["title"]) == key), None)
+                if existing:
+                    parent = existing["chapter_id"]
+                    continue
+                cid = new_id("ch")
+                order_no += 1
+                self._conn.execute(
+                    "INSERT INTO chapters (chapter_id, subject_id, title, order_no, parent_id) VALUES (?, ?, ?, ?, ?)",
+                    (cid, subject_id, title, order_no, parent),
+                )
+                parent = cid
+        return parent
+
     # --- Tasks ---
     def create_task(self, subject_id: str, stage: str = "queued") -> dict[str, Any]:
         task_id = new_id("task")
@@ -500,6 +523,9 @@ class LocalStore:
                 "UPDATE materials SET category = ?, chapter_id = ? WHERE material_id = ?",
                 (new_cat, new_ch, material_id),
             )
+            if new_ch != current["chapter_id"]:
+                for table in ("knowledge_chunks", "exam_questions"):
+                    self._conn.execute(f"UPDATE {table} SET chapter_id = ? WHERE material_id = ?", (new_ch, material_id))
             self._conn.commit()
             return self.get_material(material_id)  # type: ignore[return-value]
 

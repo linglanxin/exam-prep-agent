@@ -17,13 +17,13 @@
   }
 
   ::selection {
-    background: #f4e6c2;
-    color: #2b2420;
+    background: #cbe8df;
+    color: #103f3b;
   }
 
   :focus-visible {
     outline: none;
-    box-shadow: 0 0 0 3px rgba(194, 103, 63, 0.28);
+    box-shadow: 0 0 0 3px rgba(23, 108, 95, 0.28);
     border-radius: 6px;
   }
 
@@ -43,27 +43,27 @@
   }
 
   *::-webkit-scrollbar-thumb {
-    background: #d6c8b2;
+    background: #c4d2ca;
     border-radius: 999px;
     border: 3px solid transparent;
     background-clip: content-box;
   }
 
   *::-webkit-scrollbar-thumb:hover {
-    background: #bfb2a3;
+    background: #9aafa6;
     border: 3px solid transparent;
     background-clip: content-box;
   }
 
   input::placeholder,
   textarea::placeholder {
-    color: #9c8e80;
+    color: #71847d;
   }
 }
 
 @layer components {
   .card {
-    @apply bg-paper rounded-lg border border-line shadow-card;
+    @apply bg-paper rounded-lg border border-line;
   }
 
   .card-hover {
@@ -76,8 +76,6 @@
 
   .stage {
     @apply bg-stage;
-    background-image: radial-gradient(rgba(120, 90, 60, 0.06) 1px, transparent 1px);
-    background-size: 16px 16px;
   }
 
   .sheet {
@@ -157,7 +155,7 @@
   }
 
   .seg-item-on {
-    @apply bg-raised text-ink-900 shadow-card;
+    @apply bg-raised font-semibold text-clay-700 shadow-card;
   }
 
   .divider {
@@ -264,4 +262,57 @@
     display: inline;
     margin: 0;
   }
+}
+
+.login-scene {
+  background: #28483d url("./study-window.png") 30% center / cover no-repeat;
+}
+
+.login-scene .input {
+  height: 44px;
+}
+
+.login-scene .relative > svg {
+  top: 14px;
+}
+
+.login-scene .seg-item {
+  height: 36px;
+  font-size: 14px;
+}
+
+.note-reader {
+  font-size: 15px;
+  line-height: 1.9;
+  overflow-wrap: anywhere;
+}
+
+.note-reader > :first-child {
+  margin-top: 0;
+}
+
+.note-reader h1 {
+  font-size: 24px;
+  line-height: 1.45;
+}
+
+.note-reader h2 {
+  padding-bottom: 0.4em;
+  border-bottom: 1px solid theme("colors.line.DEFAULT");
+  color: theme("colors.clay.700");
+  font-size: 19px;
+}
+
+.note-reader :is(h4, h5, h6) {
+  font-weight: 600;
+}
+
+.note-reader .contains-task-list {
+  list-style: none;
+  padding-left: 0;
+}
+
+.note-reader pre {
+  background: #193533;
+  color: #eff9f6;
 }

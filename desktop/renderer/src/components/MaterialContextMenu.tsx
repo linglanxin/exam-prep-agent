@@ -1,3 +1,4 @@
+import { isMarkdown } from "@/lib/materialFiles";
 import { Check, ChevronRight, ExternalLink, Eye, FolderEdit, GitBranch, RefreshCw, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { ChapterItem, MaterialCategory, MaterialItem } from "@/lib/types";
@@ -7,12 +8,9 @@ export const ORDERED_CATEGORIES: { value: MaterialCategory; label: string }[] = 
   { value: "slides", label: "课件" },
   { value: "exam_paper", label: "试卷" },
   { value: "examples", label: "例题" },
+  { value: "notes", label: "笔记" },
   { value: "syllabus", label: "考纲" },
 ];
-
-export function normalizeDisplayCategory(cat: MaterialCategory): MaterialCategory {
-  return cat === "notes" ? "syllabus" : cat;
-}
 
 interface MaterialContextMenuProps {
   material: MaterialItem;
@@ -75,7 +73,7 @@ export function MaterialContextMenu({
   const left = Math.max(8, Math.min(x, vw - menuWidth - 8));
   const top = Math.max(8, Math.min(y, vh - menuHeight - 8));
   const flipSubmenuLeft = left + menuWidth + 144 > vw;
-  const currentCat = normalizeDisplayCategory(material.category);
+  const currentCat = material.category;
 
   return (
     <div
@@ -249,19 +247,21 @@ export function MaterialContextMenu({
         </div>
       )}
 
-      <button
-        type="button"
-        role="menuitem"
-        data-testid="ctx-regenerate-preview"
-        onClick={() => {
-          onRegeneratePreview(material);
-          onClose();
-        }}
-        className="flex h-8 w-full items-center gap-2 px-3 text-left text-ink-700 transition hover:bg-sunken hover:text-ink-900"
-      >
-        <RefreshCw className="h-3.5 w-3.5 text-ink-400" />
-        重新生成预览 PDF
-      </button>
+      {!isMarkdown(material.filename) && (
+        <button
+          type="button"
+          role="menuitem"
+          data-testid="ctx-regenerate-preview"
+          onClick={() => {
+            onRegeneratePreview(material);
+            onClose();
+          }}
+          className="flex h-8 w-full items-center gap-2 px-3 text-left text-ink-700 transition hover:bg-sunken hover:text-ink-900"
+        >
+          <RefreshCw className="h-3.5 w-3.5 text-ink-400" />
+          重新生成预览 PDF
+        </button>
+      )}
 
       <div className="my-1 border-t border-line" />
 

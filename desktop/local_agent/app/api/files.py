@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import FileResponse
 
 from app.core.errors import AppError
+from app.core.material_organization import MARKDOWN_EXTENSIONS
 from app.core.local_auth import verify_local_request
 
 files_router = APIRouter(prefix="/local/files", dependencies=[Depends(verify_local_request)])
@@ -16,12 +17,14 @@ def stream_material_preview(material_id: str, request: Request) -> FileResponse:
     if not material:
         raise AppError(404, "NOT_FOUND", "课件资料不存在")
 
-    pdf_path = store.resolve_safe_rel_path(material["preview_rel_path"])
-    if material.get("status") == "preview_failed" or not pdf_path.exists() or pdf_path.stat().st_size == 0:
+    preview = store.resolve_safe_rel_path(material["preview_rel_path"])
+    if material.get("status") == "preview_failed" or not preview.exists() or preview.stat().st_size == 0:
         msg = material.get("preview_error") or "预览 PDF 尚未生成或转换失败，请点击「重试转预览」"
         raise AppError(404, "PREVIEW_NOT_READY", msg)
 
-    return FileResponse(path=pdf_path, media_type="application/pdf", filename=f"{material_id}.pdf")
+    if preview.suffix in MARKDOWN_EXTENSIONS:
+        return FileResponse(path=preview, media_type="text/markdown", filename=material["filename"])
+    return FileResponse(path=preview, media_type="application/pdf", filename=f"{material_id}.pdf")
 
 
 @files_router.get("/figure/{question_id}/{idx}")

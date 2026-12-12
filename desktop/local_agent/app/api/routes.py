@@ -7,6 +7,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from app.core.errors import AppError
+from app.core.material_organization import MARKDOWN_EXTENSIONS, folder_hints
 from app.core.local_auth import verify_local_request
 from app.services.llm_router import VALID_CATEGORIES
 from app.services.url_importer import validate_public_url
@@ -179,10 +180,15 @@ def induce_chapters(subject_id: str, request: Request) -> dict[str, Any]:
     subject = store.get_subject(subject_id)
     if not subject:
         raise AppError(404, "NOT_FOUND", "学科不存在")
-    materials = store.list_materials(subject_id)
-    chunks = store.list_chunks_for_subject(subject_id)
+    materials = [m for m in store.list_materials(subject_id) if not m["chapter_id"]]
+    if not materials and store.list_chapters(subject_id):
+        return {"subject_id": subject_id, "chapters": store.list_chapters(subject_id)}
+    chunks = [c for c in store.list_chunks_for_subject(subject_id) if not c.get("chapter_id")]
     induced = request.app.state.llm_router.induce_chapters(subject["name"], materials, chunks)
-    saved = store.replace_chapters(subject_id, induced)
+    for chapter in induced:
+        if title := chapter["title"].strip():
+            store.ensure_chapter_path(subject_id, [title])
+    saved = store.list_chapters(subject_id)
     # Auto-link unassigned materials to matching induced chapter titles so tree nodes immediately show files.
     for m in materials:
         if m.get("chapter_id"):
@@ -207,19 +213,21 @@ async def upload_material(
     file: UploadFile = File(...),
     chapter_id: str | None = Form(default=None),
     category: str | None = Form(default=None),
+    relative_path: str | None = Form(default=None),
 ) -> JSONResponse:
     store = request.app.state.store
     if not store.get_subject(subject_id):
         raise AppError(404, "NOT_FOUND", "学科不存在")
 
+    orig_name = Path(file.filename or "upload.bin").name
+    folders = folder_hints(relative_path, orig_name)
     max_bytes = request.app.state.settings.max_upload_mb * 1024 * 1024
     task_info = store.create_task(subject_id, stage="queued")
     task_id = task_info["task_id"]
 
     cleanup_dir = store.data_dir / "_tmp" / task_id
     cleanup_dir.mkdir(parents=True, exist_ok=True)
-    orig_name = Path(file.filename or "upload.bin").name
-    staged_path = cleanup_dir / orig_name
+    staged_path = cleanup_dir / ("upload" + Path(orig_name).suffix.lower())
 
     written = 0
     try:
@@ -245,6 +253,7 @@ async def upload_material(
         subject_id=subject_id,
         staged_path=staged_path,
         original_filename=orig_name,
+        folders=folders,
         chapter_id=chapter_id,
         category_override=category,
         cleanup_dir=cleanup_dir,
@@ -330,6 +339,8 @@ def regenerate_material_preview(material_id: str, request: Request) -> dict[str,
     if not raw_abs.exists():
         raise AppError(404, "NOT_FOUND", "原件文件不存在，无法重新生成预览 PDF")
 
+    if raw_abs.suffix.lower() in MARKDOWN_EXTENSIONS:
+        return material  # Native Markdown preview always reads the original.
     cloud_token = (request.headers.get("X-Cloud-Token") or "").strip() or None
     try:
         page_count = request.app.state.converter.convert_to_preview_pdf(

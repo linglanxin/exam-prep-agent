@@ -1,7 +1,6 @@
 import {
   BookOpen,
   Columns3,
-  GraduationCap,
   LayoutGrid,
   ListChecks,
   LogOut,
@@ -10,6 +9,7 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import { useEffect, useState } from "react";
+import { StudyMark } from "./components/StudyMark";
 import { ApiKeyBanner } from "./components/ApiKeyBanner";
 import { OfflineBanner } from "./components/OfflineBanner";
 import { api, clearSessionCache, loadSessionCache, setAccessToken } from "./lib/api";
@@ -80,9 +80,7 @@ export function App() {
   if (booting) {
     return (
       <div className="flex h-screen flex-col items-center justify-center gap-3 bg-canvas text-ink-600">
-        <div className="grid h-10 w-10 place-items-center rounded-lg bg-clay-500 text-paper shadow-card">
-          <GraduationCap className="h-5 w-5" />
-        </div>
+        <StudyMark size={48} />
         <span className="font-serif text-sm text-ink-700">正在初始化本地工作台...</span>
       </div>
     );
@@ -108,12 +106,10 @@ export function App() {
 
   return (
     <div className="flex h-screen flex-col overflow-hidden bg-canvas">
-      <header className="flex h-[56px] shrink-0 items-center justify-between gap-4 border-b border-line bg-paper/90 px-4 backdrop-blur">
+      <header className="flex h-[56px] shrink-0 items-center justify-between gap-4 border-b border-line bg-paper px-5">
         <div className="flex min-w-0 items-center gap-5">
           <div className="flex shrink-0 items-center gap-2.5">
-            <div className="grid h-7 w-7 place-items-center rounded-md bg-clay-500 text-paper shadow-card">
-              <GraduationCap className="h-4 w-4" />
-            </div>
+            <StudyMark />
             <span className="font-serif text-[15px] font-semibold tracking-tight text-ink-900">
               期末复习 AI 助教
             </span>
@@ -124,7 +120,7 @@ export function App() {
               type="button"
               onClick={() => setPage("subjects")}
               className={`${navTabBase} ${
-                page === "subjects" ? "font-medium text-ink-900" : "text-ink-500 hover:text-ink-900"
+                page === "subjects" ? "font-semibold text-clay-700" : "text-ink-500 hover:text-clay-600"
               }`}
             >
               <LayoutGrid className="h-[15px] w-[15px]" />
@@ -139,7 +135,7 @@ export function App() {
               disabled={!activeSubject}
               onClick={() => setPage("workspace")}
               className={`${navTabBase} ${
-                page === "workspace" ? "font-medium text-ink-900" : "text-ink-500 hover:text-ink-900"
+                page === "workspace" ? "font-semibold text-clay-700" : "text-ink-500 hover:text-clay-600"
               }`}
             >
               <Columns3 className="h-[15px] w-[15px]" />
@@ -154,7 +150,7 @@ export function App() {
               disabled={!activeSubject}
               onClick={() => setPage("quiz")}
               className={`${navTabBase} ${
-                page === "quiz" ? "font-medium text-ink-900" : "text-ink-500 hover:text-ink-900"
+                page === "quiz" ? "font-semibold text-clay-700" : "text-ink-500 hover:text-clay-600"
               }`}
             >
               <ListChecks className="h-[15px] w-[15px]" />
@@ -170,13 +166,13 @@ export function App() {
               disabled={!activeSubject}
               onClick={() => setPage("videos")}
               className={`${navTabBase} ${
-                page === "videos" ? "font-medium text-coral-600" : "text-ink-500 hover:text-coral-600"
+                page === "videos" ? "font-medium text-clay-600" : "text-ink-500 hover:text-clay-600"
               }`}
             >
               <PlayCircle className="h-[15px] w-[15px]" />
               B站网课
               {page === "videos" && (
-                <span className="absolute inset-x-3 bottom-0 h-[2px] rounded-full bg-coral-500" />
+                <span className="absolute inset-x-3 bottom-0 h-[2px] rounded-full bg-clay-500" />
               )}
             </button>
 
@@ -184,7 +180,7 @@ export function App() {
               type="button"
               onClick={() => setPage("settings")}
               className={`${navTabBase} ${
-                page === "settings" ? "font-medium text-ink-900" : "text-ink-500 hover:text-ink-900"
+                page === "settings" ? "font-semibold text-clay-700" : "text-ink-500 hover:text-clay-600"
               }`}
             >
               <Settings2 className="h-[15px] w-[15px]" />
@@ -199,7 +195,7 @@ export function App() {
                 type="button"
                 onClick={() => setPage("admin")}
                 className={`${navTabBase} ${
-                  page === "admin" ? "font-medium text-ink-900" : "text-ink-500 hover:text-ink-900"
+                  page === "admin" ? "font-semibold text-clay-700" : "text-ink-500 hover:text-clay-600"
                 }`}
               >
                 <ShieldCheck className="h-[15px] w-[15px]" />
@@ -225,7 +221,7 @@ export function App() {
             </button>
           )}
 
-          <div className="flex items-center gap-2 rounded-full border border-line bg-raised py-1 pl-1 pr-3">
+          <div className="flex items-center gap-2 rounded-full border border-line bg-raised p-1 2xl:pr-3">
             <div className="relative grid h-7 w-7 place-items-center rounded-full bg-clay-100 text-xs font-semibold text-clay-700">
               {userInitial}
               <span
@@ -235,7 +231,7 @@ export function App() {
                 }`}
               />
             </div>
-            <span className="max-w-[160px] truncate text-xs text-ink-700">{session.user.email}</span>
+            <span className="hidden max-w-[130px] truncate 2xl:block text-xs text-ink-700">{session.user.email}</span>
           </div>
 
           <button

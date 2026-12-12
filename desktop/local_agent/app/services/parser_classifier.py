@@ -7,6 +7,8 @@ from docx import Document
 from pptx import Presentation
 from pypdf import PdfReader
 
+from app.core.errors import AppError
+from app.core.material_organization import MARKDOWN_EXTENSIONS
 from app.services.llm_router import LLMRouter
 
 
@@ -41,6 +43,15 @@ def extract_pages_text(
     """Extract per-page text aligned to 1-based preview_page_no across Office, PDF, and image files."""
     ext = source_path.suffix.lower()
     pages: list[dict[str, Any]] = []
+
+    if ext in MARKDOWN_EXTENSIONS:
+        try:
+            text = source_path.read_text(encoding="utf-8-sig")
+        except UnicodeDecodeError as exc:
+            raise AppError(400, "INVALID_REQUEST", "请将 Markdown 文件另存为 UTF-8 后重新导入") from exc
+        if not text.strip() or "\x00" in text:
+            raise AppError(400, "INVALID_REQUEST", "Markdown 文件为空或含有二进制内容")
+        return [{"preview_page_no": 1, "text": text}]
 
     if ext == ".pptx":
         prs = Presentation(str(source_path))
