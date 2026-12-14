@@ -29,6 +29,7 @@ export function App() {
   const [session, setSession] = useState<DesktopSession | null>(null);
   const [offlineMode, setOfflineMode] = useState(false);
   const [page, setPage] = useState<NavPage>("subjects");
+  const [jump, setJump] = useState<{ material_id: string; preview_page_no: number }>();
   const [activeSubject, setActiveSubject] = useState<SubjectItem | null>(null);
   const [llmSettings, setLlmSettings] = useState<LLMSettings | null>(null);
   const [videoLaunchRequest, setVideoLaunchRequest] = useState<VideoLaunchRequest | null>(null);
@@ -257,14 +258,15 @@ export function App() {
         {page === "subjects" && (
           <Subjects
             offlineMode={offlineMode}
-            onSelectSubject={(sub) => {
+            onSelectSubject={(sub, hit) => {
+              setJump(hit);
               setActiveSubject(sub);
               setPage("workspace");
             }}
           />
         )}
         {page === "workspace" && activeSubject && (
-          <Workspace subject={activeSubject} offlineMode={offlineMode} llmSettings={llmSettings} />
+          <Workspace key={activeSubject.subject_id} initialJump={jump} onJumpHandled={() => setJump(undefined)} subject={activeSubject} offlineMode={offlineMode} llmSettings={llmSettings} />
         )}
         {page === "quiz" && activeSubject && (
           <Quiz

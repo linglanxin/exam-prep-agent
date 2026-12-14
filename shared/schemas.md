@@ -445,6 +445,14 @@ All endpoints below require `X-Local-Token`.
   - Request: `{ "figure_rel_paths": ["subjects/sub_01J.../figures/q_01_0.png"] }`
   - `200 OK`: `{ "question_id": "q_01J...", "figure_count": 1, "figure_urls": ["/local/files/figure/q_01J.../0"] }`
 
+#### Library management additions (P1)
+
+- Material objects also expose revision_id (stable opaque string), display_name (optional title), folder (relative virtual path, empty at root), tags (string array), favorite and trashed (boolean). filename remains original. Default lists, counts, preview, quiz and retrieval exclude trashed resources. GET /local/subjects/{id}/materials?trashed=true lists only recoverable items. DELETE remains permanent.
+- Multipart uploads may set import_mode to auto (default), review (desktop) copy (explicit independent copy) or revision (requires replace_id and expected_revision from the changed item; non-ZIP only). Revision mode keeps the original material_id, archives the old content including questions as a recoverable independent copy in trash, and fails closed with INVALID_REQUEST if the target changed. No automatic replacement. An unchanged same-course source is reused before processing unless copy is requested. Review mode also pauses on a changed source or matching content elsewhere for individual non-ZIP uploads. Terminal task status done with stage duplicate, changed or matching_content returns existing material_ids without creating a new item. Stage completed means newly imported. ZIP members use their own source paths; mixed archives report completed.
+- PATCH /local/subjects/{id}/semester accepts {semester: string}, max 60 characters, empty clears. Course lists include optional semester. Returns {semester: string}.
+- PATCH /local/subjects/{id}/library accepts material_ids (nonempty, max 500) and optional folder, tags, favorite, trashed, display_name. Changes apply atomically within one course. Empty display_name clears alias. Returns {updated: integer}. Unknown IDs return 404 NOT_FOUND. Invalid folder segments or operations return 400 INVALID_REQUEST or 422 VALIDATION_ERROR.
+- GET /local/library/search?q=...&subject_id=... uses a required query and optional course filter, returns {hits: [{subject_id,material_id,filename,preview_page_no,snippet}]}, at most 80 results, one per resource, no cloud requests.
+
 ### 5.4 AI Tutor Chat & Mode B Prompt Pack
 
 - `POST /local/subjects/{id}/chat`

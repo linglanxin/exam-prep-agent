@@ -289,7 +289,7 @@ describe("Workspace UX fixes: Category Tree, Batch Upload, Double-Click Preview 
     await waitFor(() => expect(screen.getByTestId("category-folder-slides")).toHaveTextContent("课件 (5)"));
   });
 
-  it("4. Right-click context menu supports secondary category submenu, preview regeneration, and confirmed cascade delete", async () => {
+  it("4. Right-click context menu supports secondary category submenu, preview regeneration, and confirmed move to trash", async () => {
     let materials: MaterialItem[] = [
       {
         material_id: "mat_a",
@@ -324,15 +324,10 @@ describe("Workspace UX fixes: Category Tree, Batch Upload, Double-Click Preview 
           );
           return jsonResponse(materials[0]);
         }
-        if (url.endsWith("/local/materials/mat_a") && init?.method === "DELETE") {
+        if (url.endsWith("/local/subjects/sub_ds/library") && init?.method === "PATCH") {
+          expect(JSON.parse(String(init.body))).toEqual({ material_ids: ["mat_a"], trashed: true });
           materials = [];
-          return jsonResponse({
-            deleted: true,
-            material_id: "mat_a",
-            deleted_chunks: 4,
-            deleted_questions: 2,
-            deleted_files: 3,
-          });
+          return jsonResponse({ updated: 1 });
         }
         if (url.includes("/local/files/preview/mat_a")) {
           return new Response(new Uint8Array([37, 80, 68, 70, 45]), {
@@ -454,6 +449,41 @@ describe("Workspace UX fixes: Category Tree, Batch Upload, Double-Click Preview 
     expect(middlePane).toHaveStyle({ width: "40%" });
     expect(rightPane).toHaveStyle({ width: "40%" });
   });
+  it("reviews conflicts without silent copies and moves a resource independently of its chapter", async () => {
+    const note = { material_id: "md_a", category: "notes", filename: "摘要.md", folder: "章节",
+      chapter_id: "original", revision_id: "rev", status: "ready", page_count: 1 };
+    const modes: string[] = [];
+    const changes: unknown[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/materials") && init?.method === "POST") {
+        modes.push(String((init.body as FormData).get("import_mode")));
+        return jsonResponse({ task_id: "review" }, 202);
+      }
+      if (url.endsWith("/tasks/review")) return jsonResponse({ status: "done",
+        stage: modes.length === 1 ? "changed" : "completed", material_ids: ["md_a"] });
+      if (url.endsWith("/library")) {
+        const body = JSON.parse(String(init?.body));
+        changes.push(body);
+        note.folder = body.folder;
+        return jsonResponse({ updated: 1 });
+      }
+      if (url.endsWith("/materials")) return jsonResponse({ materials: [note] });
+      if (url.endsWith("/chapters")) return jsonResponse({ chapters: [] });
+      return new Response("# 摘要");
+    }));
+    render(<Workspace subject={subject} offlineMode={false} llmSettings={llmSettings} />);
+    fireEvent.click(await screen.findByLabelText("选择 摘要.md"));
+    fireEvent.change(screen.getByLabelText("整理内容"), { target: { value: "重点/单元" } });
+    fireEvent.click(screen.getByText("应用"));
+    await waitFor(() => expect(changes).toEqual([{ material_ids: ["md_a"], folder: "重点/单元" }]));
+    fireEvent.change(screen.getByTestId("upload-folder-input"), { target: { files: [new File(["x"], "摘要.md")] } });
+    const copy = await screen.findByText("另存副本");
+    expect(modes).toEqual(["review"]);
+    fireEvent.click(copy);
+    await waitFor(() => expect(modes).toEqual(["review", "copy"]));
+  });
+
   it("imports nested Markdown files, skips unrelated files and opens a safe native preview", async () => {
     const paths: string[] = [];
     const note = { material_id: "md_1", category: "notes", filename: "复习总结.MD", chapter_id: "c1",

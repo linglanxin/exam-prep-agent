@@ -22,6 +22,7 @@ import {
   X,
 } from "lucide-react";
 import { ClipboardEvent, DragEvent, FormEvent, MouseEvent as ReactMouseEvent, useEffect, useMemo, useRef, useState } from "react";
+import { LibraryTools } from "@/components/LibraryTools";
 import { ChapterTreePanel } from "@/components/ChapterTreePanel";
 import { MarkdownMath } from "@/components/MarkdownMath";
 import {
@@ -45,6 +46,8 @@ import type {
 } from "@/lib/types";
 
 interface WorkspaceProps {
+  initialJump?: { material_id: string; preview_page_no: number };
+  onJumpHandled?: () => void;
   subject: SubjectItem;
   offlineMode: boolean;
   llmSettings: LLMSettings | null;
@@ -204,7 +207,12 @@ function renderBadgeIcon(kind: "local" | "web_verified" | "web_search" | "model"
   }
 }
 
-export function Workspace({ subject, offlineMode, llmSettings }: WorkspaceProps) {
+export function Workspace({ subject, offlineMode, llmSettings, initialJump, onJumpHandled }: WorkspaceProps) {
+  const [folder, setFolder] = useState("*");
+  const [starred, setStarred] = useState(false);
+  const [filter, setFilter] = useState("");
+  const [selected, setSelected] = useState<string[]>([]);
+  const [pending, setPending] = useState<{ entry: ImportFile; reason: string; mid?: string }[]>([]);
   const [materials, setMaterials] = useState<MaterialItem[]>([]);
   const [chapters, setChapters] = useState<ChapterItem[]>(subject.chapters || []);
   const [activeMaterial, setActiveMaterial] = useState<MaterialItem | null>(null);
@@ -277,13 +285,16 @@ export function Workspace({ subject, offlineMode, llmSettings }: WorkspaceProps)
         const updatedActive = res.materials.find((m) => m.material_id === currentId);
         if (updatedActive) {
           setActiveMaterial(updatedActive);
+          setPreviewPage(page => Math.max(1, Math.min(page, updatedActive.page_count || 1)));
         }
       } else if (res.materials.length > 0) {
-        setActiveMaterial(res.materials[0]);
-        setPreviewPage(1);
+        const hit = res.materials.find(m => m.material_id === initialJump?.material_id);
+        setActiveMaterial(hit || res.materials[0]);
+        setPreviewPage(hit ? initialJump!.preview_page_no : 1);
+        if (initialJump) onJumpHandled?.();
       }
     } catch {
-      // ignore
+      setErrorBanner("无法刷新资料列表，请重新打开课程。");
     }
   }
 
@@ -319,6 +330,9 @@ export function Workspace({ subject, offlineMode, llmSettings }: WorkspaceProps)
       notes: [],
     };
     for (const m of materials) {
+      if (starred && !m.favorite) continue;
+      if (folder !== "*" && folder !== (m.folder || "") && !(folder && m.folder?.startsWith(folder + "/"))) continue;
+      if (![m.filename, m.display_name, ...(m.tags || [])].some(t => t?.toLowerCase().includes(filter.trim().toLowerCase()))) continue;
       const cat = m.category;
       if (buckets[cat]) {
         buckets[cat].push(m);
@@ -334,7 +348,7 @@ export function Workspace({ subject, offlineMode, llmSettings }: WorkspaceProps)
         items,
       };
     }).filter((g) => g.items.length > 0);
-  }, [materials]);
+  }, [materials, folder, filter, starred]);
 
   async function pollTaskUntilDone(taskId: string): Promise<LocalTaskStatus | null> {
     for (let i = 0; i < 180; i++) {
@@ -358,8 +372,10 @@ export function Workspace({ subject, offlineMode, llmSettings }: WorkspaceProps)
 
     try {
       while (uploadQueueRef.current.length > 0) {
-        const { file, relativePath } = uploadQueueRef.current.shift()!;
+        const entry = uploadQueueRef.current.shift()!;
+        const { file, relativePath } = entry;
         const filename = relativePath || file.name;
+        const failureCount = failed.length;
         const currentIndex = completed + 1;
         const total = completed + 1 + uploadQueueRef.current.length;
 
@@ -379,7 +395,7 @@ export function Workspace({ subject, offlineMode, llmSettings }: WorkspaceProps)
         }
 
         try {
-          const started = await api.uploadMaterial(subject.subject_id, file, undefined, undefined, relativePath);
+          const started = await api.uploadMaterial(subject.subject_id, file, undefined, undefined, relativePath, entry.copy, entry.replace);
           setTask(started);
           const finalTask = await pollTaskUntilDone(started.task_id);
           if (!finalTask) {
@@ -389,6 +405,11 @@ export function Workspace({ subject, offlineMode, llmSettings }: WorkspaceProps)
               filename,
               reason: finalTask.error?.message || "解析入库失败",
             });
+          } else if (finalTask.stage === "duplicate") {
+            skippedRef.current += 1;
+          } else if (["matching_content", "changed"].includes(finalTask.stage)) {
+            const reason = finalTask.stage === "changed" ? "同路径内容已变" : "已有相同内容";
+            setPending(prev => [...prev, { entry, reason, mid: finalTask.material_ids?.[0] }]);
           } else {
             succeeded += 1;
           }
@@ -397,6 +418,9 @@ export function Workspace({ subject, offlineMode, llmSettings }: WorkspaceProps)
             filename,
             reason: err instanceof ApiClientError ? err.message : "上传失败",
           });
+        }
+        if (failed.length > failureCount) {
+          setPending(prev => [...prev, { entry, reason: "导入失败" }]);
         }
         completed += 1;
       }
@@ -577,7 +601,8 @@ export function Workspace({ subject, offlineMode, llmSettings }: WorkspaceProps)
     setDeleting(true);
     setErrorBanner(null);
     try {
-      await api.deleteMaterial(targetId);
+      await api.changeLibrary(subject.subject_id, [targetId], { trashed: true });
+      setSelected(ids => ids.filter(id => id !== targetId));
       setMaterials((prev) => prev.filter((m) => m.material_id !== targetId));
       if (activeMaterial?.material_id === targetId) {
         setActiveMaterial(null);
@@ -854,6 +879,31 @@ export function Workspace({ subject, offlineMode, llmSettings }: WorkspaceProps)
                   <br />MD · PDF · PPT · Word · 图片 · ZIP
                 </p>
               </div>
+              {batchProgress && uploadQueueRef.current.length > 0 && <button className="text-xs text-clay-700"
+                onClick={() => { skippedRef.current += uploadQueueRef.current.length; uploadQueueRef.current = []; }}>取消剩余导入</button>}
+              {pending.length > 0 && <div className="space-y-1 rounded-lg border border-line bg-paper p-2 text-xs">
+                <div className="flex justify-between"><strong>待处理 · {pending.length}</strong>
+                  <button onClick={() => setPending([])}>全部跳过</button></div>
+                {pending.slice(0, 5).map(({ entry, reason, mid }, i) => {
+                  const existing = materials.find(m => m.material_id === mid);
+                  const remove = () => setPending(prev => prev.filter(p => p.entry !== entry));
+                  return <div key={i} className="border-t border-line pt-1">
+                    <p className="break-all">{entry.relativePath || entry.file.name} · {reason}</p>
+                    <div className="flex flex-wrap gap-2 text-clay-700">
+                      {reason === "同路径内容已变" && existing?.revision_id && <button disabled={offlineMode}
+                        title="旧版和旧题目将移入回收站" onClick={() => {
+                          if (!existing.revision_id || !window.confirm("更新此资料？旧版及其关联题目将移入回收站，可作为独立副本恢复。")) return;
+                          remove();
+                          enqueueFilesUpload([{ ...entry, replace: { id: existing.material_id, revision: existing.revision_id } }]);
+                        }}>更新版本</button>}
+                      {existing && <button onClick={() => handleOpenPreview(existing)}>查看已有</button>}
+                      <button disabled={offlineMode} onClick={() => { remove(); enqueueFilesUpload([{ ...entry, copy: !!mid }]); }}>
+                        {mid ? "另存副本" : "重试"}</button>
+                      <button onClick={remove}>跳过</button>
+                    </div>
+                  </div>;
+                })}
+              </div>}
               {importSummary && <p role="status" className="text-xs text-clay-700">{importSummary}</p>}
 
               <form onSubmit={handleUrlImport} className="flex gap-1.5">
@@ -1004,9 +1054,16 @@ export function Workspace({ subject, offlineMode, llmSettings }: WorkspaceProps)
               </div>
             </div>
 
+            {!materialSectionCollapsed && <>
+              <input type="search" className="input mb-1 w-full !py-1 !text-xs" placeholder="筛选文件名或标签"
+                aria-label="筛选文件名或标签" value={filter} onChange={e => { setFilter(e.target.value); setSelected([]); }} />
+              <LibraryTools sid={subject.subject_id} materials={materials} selected={selected} setSelected={setSelected}
+                folder={folder} setFolder={setFolder} starred={starred} setStarred={setStarred} offline={offlineMode}
+                refresh={refreshMaterials} report={setErrorBanner} />
+            </>}
             {!materialSectionCollapsed && (groupedCategories.length === 0 ? (
               <p className="rounded-lg border border-dashed border-line-strong bg-paper/60 py-5 text-center text-[11px] text-ink-400">
-                暂无资料，可拖入 PPT/PDF/Word 文件
+                {materials.length ? "没有符合条件的资料" : "暂无资料，可拖入 PPT/PDF/Word 文件"}
               </p>
             ) : (
               <div className="space-y-2" data-testid="material-category-tree">
@@ -1060,6 +1117,11 @@ export function Workspace({ subject, offlineMode, llmSettings }: WorkspaceProps)
                               <li
                                 key={m.material_id}
                                 data-testid={`material-item-${m.material_id}`}
+                                draggable={!offlineMode}
+                                onDragStart={e => {
+                                  e.dataTransfer.effectAllowed = "move";
+                                  e.dataTransfer.setData("application/x-study-material", m.material_id);
+                                }}
                                 onClick={() => handleOpenPreview(m, false)}
                                 onDoubleClick={() => handleOpenPreview(m, true)}
                                 onContextMenu={(e) => {
@@ -1073,6 +1135,10 @@ export function Workspace({ subject, offlineMode, llmSettings }: WorkspaceProps)
                                 }`}
                               >
                                 <div className="flex min-w-0 items-center gap-1.5">
+                                  {!offlineMode && <input type="checkbox" aria-label={"选择 " + m.filename}
+                                    checked={selected.includes(m.material_id)} onClick={e => e.stopPropagation()}
+                                    onDoubleClick={e => e.stopPropagation()} onChange={e => setSelected(e.target.checked
+                                      ? [...selected, m.material_id] : selected.filter(id => id !== m.material_id))} />}
                                   <FileText
                                     className={`h-3.5 w-3.5 shrink-0 ${
                                       isPreviewFailed
@@ -1082,9 +1148,13 @@ export function Workspace({ subject, offlineMode, llmSettings }: WorkspaceProps)
                                         : visual.icon
                                     }`}
                                   />
-                                  <span className="truncate font-medium" title={m.filename}>
-                                    {m.filename}
-                                  </span>
+                                  <div className="min-w-0">
+                                    <span className="block truncate font-medium" title={m.filename}>
+                                      {m.favorite && "★ "}{m.display_name || m.filename}
+                                    </span>
+                                    {(m.folder || m.tags?.length) ? <span className="block truncate text-[10px] text-ink-500"
+                                      title={m.folder}>{[m.folder, ...(m.tags || []).map(t => "#" + t)].filter(Boolean).join(" · ")}</span> : null}
+                                  </div>
                                 </div>
                                 {isPreviewFailed ? (
                                   <span className="shrink-0 rounded-full border border-cinnabar-100 bg-cinnabar-50 px-1.5 py-0.5 text-[10px] font-medium text-cinnabar-600">
@@ -1139,12 +1209,13 @@ export function Workspace({ subject, offlineMode, llmSettings }: WorkspaceProps)
       >
         {activeMaterial && isMarkdown(activeMaterial.filename) ? (
           <MarkdownPreviewPane
-            key={[activeMaterial.material_id, previewVersion, citationJumpKey].join("-")}
+            key={[activeMaterial.material_id, activeMaterial.revision_id, previewVersion, citationJumpKey].join("-")}
             material={activeMaterial}
             onOpenRaw={() => void handleOpenRawFile(activeMaterial)}
           />
         ) : (
           <PdfPreviewPane
+            key={activeMaterial?.revision_id}
             material={activeMaterial}
             targetPage={previewPage}
             previewVersion={previewVersion}
@@ -1508,10 +1579,10 @@ export function Workspace({ subject, offlineMode, llmSettings }: WorkspaceProps)
                   <Trash2 className="h-4 w-4" />
                 </div>
                 <div className="min-w-0 flex-1">
-                  <h3 className="font-serif text-[17px] font-semibold text-ink-900">确认彻底删除资料？</h3>
+                  <h3 className="font-serif text-[17px] font-semibold text-ink-900">移入回收站？</h3>
                   <p className="mt-1.5 break-all text-xs leading-relaxed text-ink-600">
-                    将永久删除「<span className="font-semibold text-ink-900">{deleteTarget.filename}</span>
-                    」及其本地原件、预览、向量切片与关联题目，此操作不可恢复。
+                    移除「<span className="font-semibold text-ink-900">{deleteTarget.filename}</span>
+                    」后，关联题目和检索结果将隐藏。可从资料列表的回收站恢复。
                   </p>
                 </div>
               </div>
@@ -1532,7 +1603,7 @@ export function Workspace({ subject, offlineMode, llmSettings }: WorkspaceProps)
                 onClick={() => void handleConfirmDelete()}
                 className="btn-danger btn-sm !text-xs"
               >
-                {deleting ? "正在删除..." : "确认删除"}
+                {deleting ? "正在移入..." : "移入回收站"}
               </button>
             </div>
           </div>

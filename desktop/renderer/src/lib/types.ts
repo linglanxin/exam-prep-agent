@@ -57,6 +57,7 @@ export interface ChapterItem {
 }
 
 export interface SubjectItem {
+  semester?: string;
   subject_id: string;
   name: string;
   book_title: string | null;
@@ -71,7 +72,23 @@ export interface SubjectItem {
 
 export type MaterialCategory = "textbook" | "slides" | "exam_paper" | "examples" | "syllabus" | "notes";
 
+export interface LibraryHit {
+  subject_id: string;
+  material_id: string;
+  filename: string;
+  preview_page_no: number;
+  snippet: string;
+}
+
+export type LibraryChanges = Partial<Pick<MaterialItem, "folder" | "display_name" | "tags" | "favorite" | "trashed">>;
+
 export interface MaterialItem {
+  revision_id?: string;
+  display_name?: string | null;
+  folder?: string;
+  favorite?: boolean;
+  trashed?: boolean;
+  tags?: string[];
   material_id: string;
   subject_id: string;
   chapter_id: string | null;

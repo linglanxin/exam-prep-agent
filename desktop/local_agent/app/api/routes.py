@@ -2,9 +2,13 @@ import json
 from pathlib import Path
 from typing import Any
 
+from typing import Literal
+
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, Request, UploadFile
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
+
+from app.db import library
 
 from app.core.errors import AppError
 from app.core.material_organization import MARKDOWN_EXTENSIONS, folder_hints
@@ -214,6 +218,9 @@ async def upload_material(
     chapter_id: str | None = Form(default=None),
     category: str | None = Form(default=None),
     relative_path: str | None = Form(default=None),
+    import_mode: Literal["auto", "review", "copy", "revision"] = Form(default="auto"),
+    replace_id: str | None = Form(default=None),
+    expected_revision: str | None = Form(default=None),
 ) -> JSONResponse:
     store = request.app.state.store
     if not store.get_subject(subject_id):
@@ -221,6 +228,8 @@ async def upload_material(
 
     orig_name = Path(file.filename or "upload.bin").name
     folders = folder_hints(relative_path, orig_name)
+    if import_mode == "revision" and (not replace_id or not expected_revision or orig_name.lower().endswith(".zip")):
+        raise AppError(400, "INVALID_REQUEST", "更新版本需要指定原资料和版本，不支持整包替换")
     max_bytes = request.app.state.settings.max_upload_mb * 1024 * 1024
     task_info = store.create_task(subject_id, stage="queued")
     task_id = task_info["task_id"]
@@ -254,6 +263,10 @@ async def upload_material(
         staged_path=staged_path,
         original_filename=orig_name,
         folders=folders,
+        source=(relative_path or orig_name).replace(chr(92), "/"),
+        import_mode=import_mode,
+        replace_id=replace_id,
+        expected_revision=expected_revision,
         chapter_id=chapter_id,
         category_override=category,
         cleanup_dir=cleanup_dir,
@@ -302,11 +315,45 @@ def get_task_status(task_id: str, request: Request) -> dict[str, Any]:
 
 
 @router.get("/subjects/{subject_id}/materials")
-def list_materials(subject_id: str, request: Request) -> dict[str, Any]:
+def list_materials(subject_id: str, request: Request, trashed: bool = False) -> dict[str, Any]:
     store = request.app.state.store
     if not store.get_subject(subject_id):
         raise AppError(404, "NOT_FOUND", "学科不存在")
-    return {"materials": store.list_materials(subject_id)}
+    return {"materials": store.list_materials(subject_id, trashed)}
+
+
+class SemesterPatch(BaseModel):
+    semester: str = Field(max_length=60)
+
+
+@router.patch("/subjects/{subject_id}/semester")
+def update_semester(subject_id: str, payload: SemesterPatch, request: Request) -> dict:
+    semester = payload.semester.strip()
+    store = request.app.state.store
+    with store._lock, store._conn as db:
+        if not db.execute("UPDATE subjects SET semester=? WHERE subject_id=?", (semester, subject_id)).rowcount:
+            raise AppError(404, "NOT_FOUND", "课程不存在")
+    return {"semester": semester}
+
+
+class LibraryPatch(BaseModel, extra="forbid"):
+    material_ids: list[str] = Field(min_length=1, max_length=500)
+    folder: str | None = Field(None, max_length=4096)
+    display_name: str | None = Field(None, max_length=255)
+    tags: list[str] | None = Field(None, max_length=50)
+    favorite: bool | None = None
+    trashed: bool | None = None
+
+
+@router.patch("/subjects/{subject_id}/library")
+def patch_library(subject_id: str, payload: LibraryPatch, request: Request) -> dict:
+    changes = payload.model_dump(exclude_unset=True, exclude={"material_ids"})
+    return {"updated": library.update(request.app.state.store, subject_id, payload.material_ids, changes)}
+
+
+@router.get("/library/search")
+def search_library(q: str, request: Request, subject_id: str | None = None) -> dict:
+    return {"hits": library.search(request.app.state.store, q, subject_id)}
 
 
 @router.patch("/materials/{material_id}")

@@ -3,6 +3,8 @@ const extensions = new Set(ACCEPT_MATERIALS.split(","));
 
 export interface ImportFile {
   file: File;
+  copy?: boolean;
+  replace?: { id: string; revision: string };
   relativePath?: string;
 }
 

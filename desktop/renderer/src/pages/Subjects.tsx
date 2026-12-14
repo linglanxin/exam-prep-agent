@@ -1,11 +1,12 @@
 import { ArrowUpRight, Search, BookMarked, Camera, FileText, Hash, ListChecks, PenLine, Plus, QrCode, Upload, X } from "lucide-react";
 import { FormEvent, useEffect, useRef, useState } from "react";
 import { ApiClientError, api } from "@/lib/api";
-import type { SubjectItem } from "@/lib/types";
+import { LibrarySearch } from "@/components/LibrarySearch";
+import type { LibraryHit, SubjectItem } from "@/lib/types";
 
 interface SubjectsProps {
   offlineMode: boolean;
-  onSelectSubject: (subject: SubjectItem) => void;
+  onSelectSubject: (subject: SubjectItem, hit?: LibraryHit) => void;
 }
 
 type CreateTab = "manual" | "isbn" | "scan" | "toc_photo";
@@ -14,6 +15,9 @@ const COVER_COLORS = ["bg-clay-700", "bg-[#96522F]", "bg-[#455977]", "bg-[#626C3
 
 export function Subjects({ offlineMode, onSelectSubject }: SubjectsProps) {
   const [subjects, setSubjects] = useState<SubjectItem[]>([]);
+  const [term, setTerm] = useState("");
+  const [editing, setEditing] = useState<string | null>(null);
+  const [termName, setTermName] = useState("");
   const [filter, setFilter] = useState("");
   const [showModal, setShowModal] = useState(false);
   const [tab, setTab] = useState<CreateTab>("isbn");
@@ -150,7 +154,7 @@ export function Subjects({ offlineMode, onSelectSubject }: SubjectsProps) {
   }
 
   const filtered = subjects.filter((sub) =>
-    [sub.name, sub.book_title].some((value) => (value || "").toLowerCase().includes(filter.trim().toLowerCase()))
+    (!term || term === (sub.semester || "未分组")) && [sub.name, sub.book_title].some((value) => (value || "").toLowerCase().includes(filter.trim().toLowerCase()))
   );
 
   return (
@@ -160,6 +164,11 @@ export function Subjects({ offlineMode, onSelectSubject }: SubjectsProps) {
           <h1 className="font-serif text-[26px] font-semibold leading-tight text-ink-900">学科广场</h1>
           <p className="mt-1 text-sm text-ink-500">{subjects.length ? `共 ${subjects.length} 门课程，${subjects.reduce((n, sub) => n + (sub.material_count ?? 0), 0)} 份资料` : "从一门课程开始，整理本学期的复习资料。"}</p>
         </div>
+        {!!subjects.length && <select aria-label="筛选学期" value={term} onChange={e => setTerm(e.target.value)}
+          className="input !h-9 !w-auto max-w-40 !text-sm">
+          <option value="">全部学期</option>
+          {[...new Set(subjects.map(s => s.semester || "未分组"))].sort().map(t => <option key={t}>{t}</option>)}
+        </select>}
         {subjects.length > 0 && (
           <label className="relative ml-auto">
             <Search className="absolute left-3 top-2.5 h-4 w-4 text-ink-400" />
@@ -181,6 +190,8 @@ export function Subjects({ offlineMode, onSelectSubject }: SubjectsProps) {
         </button>
       </div>
 
+      {!showModal && notice && <p role="status" className="mb-3 text-sm text-ink-600">{notice}</p>}
+      {subjects.length > 0 && <LibrarySearch subjects={subjects} onOpen={onSelectSubject} />}
       {subjects.length === 0 ? (
         <div className="grid overflow-hidden rounded-xl border border-line bg-paper md:grid-cols-2">
           <div className="login-scene min-h-64 !bg-left" aria-hidden="true" />
@@ -197,8 +208,9 @@ export function Subjects({ offlineMode, onSelectSubject }: SubjectsProps) {
           {filtered.map((sub) => {
             const cover = COVER_COLORS[Array.from(sub.name).reduce((n, c) => n + c.charCodeAt(0), 0) % COVER_COLORS.length];
             return (
-              <button type="button" key={sub.subject_id} onClick={() => onSelectSubject(sub)}
-                className="card card-hover group col-span-12 flex min-w-0 items-center gap-5 p-5 text-left md:col-span-6">
+              <article key={sub.subject_id} className="card card-hover group col-span-12 min-w-0 p-5 md:col-span-6">
+                <button type="button" onClick={() => onSelectSubject(sub)}
+                  className="flex w-full min-w-0 items-center gap-5 text-left">
                 <span aria-hidden="true" className={cover + " relative grid h-[108px] w-20 shrink-0 place-items-center rounded-r-md rounded-l-sm border-b-4 border-black/15 pl-1.5 font-serif text-[32px] text-white"}>
                   <span className="absolute inset-y-0 left-1.5 w-px bg-white/30" />
                   <span className="absolute right-3 top-0 h-5 w-2.5 bg-[#edc37d]" />
@@ -216,7 +228,22 @@ export function Subjects({ offlineMode, onSelectSubject }: SubjectsProps) {
                     <span className="flex items-center gap-1.5"><ListChecks size={14} />{sub.question_count ?? 0} 道题</span>
                   </div>
                 </div>
-              </button>
+                </button>
+                {editing === sub.subject_id ? <form className="mt-3 flex items-center gap-2 text-xs" onSubmit={async e => {
+                  e.preventDefault();
+                  try {
+                    const result = await api.setSemester(sub.subject_id, termName);
+                    setSubjects(prev => prev.map(s => s.subject_id === sub.subject_id ? { ...s, ...result } : s));
+                    setTerm(""); setEditing(null);
+                  } catch { setNotice("学期保存失败"); }
+                }}>
+                  <input className="input !h-8 flex-1" maxLength={60} autoFocus aria-label="学期名称" value={termName}
+                    placeholder="例如大三上，留空取消分组" onChange={e => setTermName(e.target.value)} />
+                  <button disabled={offlineMode}>保存</button><button type="button" onClick={() => setEditing(null)}>取消</button>
+                </form> : <button className="mt-3 text-xs text-ink-500 hover:text-clay-700" disabled={offlineMode}
+                  onClick={() => { setEditing(sub.subject_id); setTermName(sub.semester || ""); }}>
+                  {sub.semester || "未分组"} · 设置学期</button>}
+              </article>
             );
           })}
           {!filtered.length && <p className="col-span-full py-12 text-center text-ink-500">没有找到匹配的课程或教材</p>}

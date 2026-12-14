@@ -7,6 +7,8 @@ import type {
   DesktopSession,
   LLMSettings,
   LocalTaskStatus,
+  LibraryChanges,
+  LibraryHit,
   MaterialCategory,
   MaterialItem,
   PromptPackResponse,
@@ -303,10 +305,28 @@ export const api = {
     ),
   listMaterials: (subjectId: string) =>
     localRequest<{ materials: MaterialItem[] }>(`/local/subjects/${subjectId}/materials`),
-  uploadMaterial: (subjectId: string, file: File, chapterId?: string, category?: MaterialCategory, relativePath?: string) => {
+  setSemester: (sid: string, semester: string) => localRequest<{ semester: string }>(
+    `/local/subjects/${sid}/semester`, { method: "PATCH", body: JSON.stringify({ semester }) }),
+  searchLibrary: (query: string, subjectId?: string) => {
+    const params = new URLSearchParams({ q: query });
+    if (subjectId) params.set("subject_id", subjectId);
+    return localRequest<{ hits: LibraryHit[] }>(`/local/library/search?${params}`);
+  },
+  listTrash: (subjectId: string) =>
+    localRequest<{ materials: MaterialItem[] }>(`/local/subjects/${subjectId}/materials?trashed=true`),
+  changeLibrary: (subjectId: string, ids: string[], changes: LibraryChanges) =>
+    localRequest<{ updated: number }>(`/local/subjects/${subjectId}/library`, {
+      method: "PATCH", body: JSON.stringify({ material_ids: ids, ...changes }),
+    }),
+  uploadMaterial: (subjectId: string, file: File, chapterId?: string, category?: MaterialCategory, relativePath?: string, copy = false, replace?: { id: string; revision: string }) => {
     const form = new FormData();
     form.append("file", file);
     if (chapterId) form.append("chapter_id", chapterId);
+    form.append("import_mode", replace ? "revision" : copy ? "copy" : "review");
+    if (replace) {
+      form.append("replace_id", replace.id);
+      form.append("expected_revision", replace.revision);
+    }
     if (relativePath) form.append("relative_path", relativePath);
     if (category) form.append("category", category);
     return localRequest<LocalTaskStatus>(`/local/subjects/${subjectId}/materials`, {

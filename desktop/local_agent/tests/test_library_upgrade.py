@@ -14,7 +14,7 @@ from tests.fixtures.make_samples import generate_samples
 def legacy(tmp_path, monkeypatch):
     samples = generate_samples(tmp_path / "samples")
     with monkeypatch.context() as m:
-        m.setattr(migrations, "STEPS", ())
+        # Strip additive metadata below to simulate an unversioned v1.0.6 database.
         client, root, headers = _create_test_client(tmp_path)
         with client:
             store = client.app.state.store
@@ -26,7 +26,7 @@ def legacy(tmp_path, monkeypatch):
                                ("slides.pptx", samples["pptx"].read_bytes()),
                                ("笔记.md", "复习笔记".encode()), ("笔记.md", "复习笔记".encode())]:
                 result = client.post(f"/local/subjects/{sid}/materials", headers=headers,
-                                     data={"chapter_id": cid}, files={"file": (name, data)})
+                                     data={"chapter_id": cid, "import_mode": "copy"}, files={"file": (name, data)})
                 task = _poll_task(client, headers, result.json()["task_id"])
                 ids.extend(task["material_ids"])
             fig = f"subjects/{sid}/figures/test.png"
@@ -36,7 +36,10 @@ def legacy(tmp_path, monkeypatch):
                                        chapter_id=cid, question_type="choice", stem_md="选择",
                                        figure_rel_paths=[fig], reference_answer_md="B")
             store.update_question_mastery("q", "wrong")
-            assert len(ids) == 4
+            assert len(set(ids)) == 4
+    with sqlite3.connect(root / "local_agent.db") as db:
+        db.executescript("DROP VIEW active_questions; DROP VIEW active_materials; DROP VIEW library;"
+                         "ALTER TABLE subjects DROP COLUMN semester; DROP TRIGGER library_track; DROP TABLE library_items; DROP TABLE schema_migrations;")
     return root, sid, ids, fig
 
 

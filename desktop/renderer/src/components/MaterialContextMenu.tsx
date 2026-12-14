@@ -276,7 +276,7 @@ export function MaterialContextMenu({
         className="flex h-8 w-full items-center gap-2 px-3 text-left font-medium text-cinnabar-600 transition hover:bg-cinnabar-50"
       >
         <Trash2 className="h-3.5 w-3.5 text-cinnabar-500" />
-        删除文件
+        移入回收站
       </button>
     </div>
   );

@@ -3,6 +3,7 @@ import sqlite3
 from pathlib import Path
 
 from app.db.snapshots import snapshot
+from app.db.library import install
 
 
 def _initial(db: sqlite3.Connection) -> None:
@@ -11,7 +12,7 @@ def _initial(db: sqlite3.Connection) -> None:
         rollback_id TEXT)""")
 
 
-STEPS = (_initial,)
+STEPS = (_initial, install)
 
 
 def prepare(root: Path, db: sqlite3.Connection) -> tuple[int, str | None]:

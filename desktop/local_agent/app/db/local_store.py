@@ -9,7 +9,7 @@ from typing import Any
 
 import sqlite_vec
 
-from app.db import migrations
+from app.db import library, migrations
 
 from app.core.errors import AppError
 from app.core.material_organization import chapter_key
@@ -50,6 +50,8 @@ class LocalStore:
             current, backup = migrations.prepare(self.data_dir, self._conn)
             self._init_schema()
             migrations.apply(self._conn, current, backup)
+            if current < 2 and backup:
+                library.backfill(self.data_dir, self._conn)
         except Exception:
             self._conn.close()
             raise
@@ -337,8 +339,8 @@ class LocalStore:
                 """
                 SELECT s.*,
                     (SELECT COUNT(*) FROM chapters c WHERE c.subject_id = s.subject_id) AS chapter_count,
-                    (SELECT COUNT(*) FROM materials m WHERE m.subject_id = s.subject_id) AS material_count,
-                    (SELECT COUNT(*) FROM exam_questions q WHERE q.subject_id = s.subject_id) AS question_count
+                    (SELECT COUNT(*) FROM active_materials m WHERE m.subject_id = s.subject_id) AS material_count,
+                    (SELECT COUNT(*) FROM active_questions q WHERE q.subject_id = s.subject_id) AS question_count
                 FROM subjects s
                 ORDER BY s.created_at DESC
                 """
@@ -499,16 +501,16 @@ class LocalStore:
 
     def get_material(self, material_id: str) -> dict[str, Any] | None:
         with self._lock:
-            row = self._conn.execute("SELECT * FROM materials WHERE material_id = ?", (material_id,)).fetchone()
-            return dict(row) if row else None
+            row = self._conn.execute("SELECT * FROM active_materials WHERE material_id = ?", (material_id,)).fetchone()
+            return library.item(row) if row else None
 
-    def list_materials(self, subject_id: str) -> list[dict[str, Any]]:
+    def list_materials(self, subject_id: str, trashed: bool = False) -> list[dict[str, Any]]:
         with self._lock:
             rows = self._conn.execute(
-                "SELECT * FROM materials WHERE subject_id = ? ORDER BY created_at DESC",
-                (subject_id,),
+                "SELECT * FROM library WHERE subject_id = ? AND trashed = ? ORDER BY created_at DESC",
+                (subject_id, int(trashed)),
             ).fetchall()
-            return [dict(r) for r in rows]
+            return [library.item(r) for r in rows]
 
     def update_material(
         self,
@@ -557,10 +559,11 @@ class LocalStore:
 
     def delete_material(self, material_id: str) -> dict[str, Any]:
         with self._lock:
-            material = self.get_material(material_id)
+            material = self._conn.execute("SELECT * FROM materials WHERE material_id=?", (material_id,)).fetchone()
             if not material:
                 raise AppError(404, "NOT_FOUND", "资料不存在")
 
+            material = dict(material)
             chunk_rows = self._conn.execute(
                 "SELECT rowid, chunk_id FROM knowledge_chunks WHERE material_id = ?",
                 (material_id,),
@@ -680,7 +683,7 @@ class LocalStore:
                 """
                 SELECT kc.*, m.filename
                 FROM knowledge_chunks kc
-                JOIN materials m ON m.material_id = kc.material_id
+                JOIN active_materials m ON m.material_id = kc.material_id
                 WHERE kc.subject_id = ?
                 ORDER BY kc.rowid ASC
                 """,
@@ -707,7 +710,7 @@ class LocalStore:
                     SELECT kc.chunk_id, kc.material_id, kc.chapter_id, kc.preview_page_no, kc.content, m.filename, v.distance
                     FROM knowledge_chunks_vec v
                     JOIN knowledge_chunks kc ON kc.rowid = v.chunk_rowid
-                    JOIN materials m ON m.material_id = kc.material_id
+                    JOIN active_materials m ON m.material_id = kc.material_id
                     WHERE v.embedding MATCH ? AND k = ? AND kc.subject_id = ?
                     ORDER BY v.distance ASC
                     """,
@@ -730,7 +733,7 @@ class LocalStore:
                         SELECT kc.chunk_id, kc.material_id, kc.chapter_id, kc.preview_page_no, kc.content, m.filename
                         FROM knowledge_chunks_fts f
                         JOIN knowledge_chunks kc ON kc.chunk_id = f.chunk_id
-                        JOIN materials m ON m.material_id = kc.material_id
+                        JOIN active_materials m ON m.material_id = kc.material_id
                         WHERE knowledge_chunks_fts MATCH ? AND kc.subject_id = ?
                         LIMIT ?
                         """,
@@ -751,7 +754,7 @@ class LocalStore:
                     """
                     SELECT kc.chunk_id, kc.material_id, kc.chapter_id, kc.preview_page_no, kc.content, m.filename
                     FROM knowledge_chunks kc
-                    JOIN materials m ON m.material_id = kc.material_id
+                    JOIN active_materials m ON m.material_id = kc.material_id
                     WHERE kc.subject_id = ? AND kc.content LIKE ?
                     LIMIT ?
                     """,
@@ -818,7 +821,7 @@ class LocalStore:
 
     def get_exam_question(self, question_id: str) -> dict[str, Any] | None:
         with self._lock:
-            row = self._conn.execute("SELECT * FROM exam_questions WHERE question_id = ?", (question_id,)).fetchone()
+            row = self._conn.execute("SELECT * FROM active_questions WHERE question_id = ?", (question_id,)).fetchone()
             return dict(row) if row else None
 
     def list_exam_questions(
@@ -828,7 +831,7 @@ class LocalStore:
         chapter_id: str | None = None,
         wrong_only: bool = False,
     ) -> list[dict[str, Any]]:
-        query = "SELECT * FROM exam_questions WHERE subject_id = ?"
+        query = "SELECT * FROM active_questions WHERE subject_id = ?"
         params: list[Any] = [subject_id]
         if chapter_id:
             query += " AND chapter_id = ?"
