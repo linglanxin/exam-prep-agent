@@ -26,6 +26,7 @@ desktop/local_agent/*.spec
 # Local user study data
 subjects/
 desktop/local_agent/data/
+rollback/
 *.fernet.key
 
 # OS artifacts

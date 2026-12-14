@@ -1,0 +1,40 @@
+"""Versioned sidecar migrations. Each step runs in the startup transaction."""
+import sqlite3
+from pathlib import Path
+
+from app.db.snapshots import snapshot
+
+
+def _initial(db: sqlite3.Connection) -> None:
+    db.execute("""CREATE TABLE schema_migrations (
+        version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        rollback_id TEXT)""")
+
+
+STEPS = (_initial,)
+
+
+def prepare(root: Path, db: sqlite3.Connection) -> tuple[int, str | None]:
+    tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    versions = [r[0] for r in db.execute(
+        "SELECT version FROM schema_migrations ORDER BY version"
+    )] if "schema_migrations" in tables else []
+    if versions != list(range(1, len(versions) + 1)) or len(versions) > len(STEPS):
+        raise ValueError("资料库迁移记录异常或版本过高，请使用匹配的客户端")
+    backup = None
+    if "materials" in tables and len(versions) < len(STEPS):
+        backup = snapshot(root, db).name
+    return len(versions), backup
+
+
+def apply(db: sqlite3.Connection, current: int, backup: str | None) -> None:
+    if current == len(STEPS):
+        return
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        for version, step in enumerate(STEPS[current:], current + 1):
+            step(db)
+            db.execute("INSERT INTO schema_migrations(version,rollback_id) VALUES (?,?)",
+                       (version, backup))
+        if db.execute("PRAGMA foreign_key_check").fetchone():
+            raise ValueError("资料库关联校验失败")

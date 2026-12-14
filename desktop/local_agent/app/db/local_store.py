@@ -9,6 +9,8 @@ from typing import Any
 
 import sqlite_vec
 
+from app.db import migrations
+
 from app.core.errors import AppError
 from app.core.material_organization import chapter_key
 
@@ -44,7 +46,13 @@ class LocalStore:
             sqlite_vec.load(self._conn)
         finally:
             self._conn.enable_load_extension(False)
-        self._init_schema()
+        try:
+            current, backup = migrations.prepare(self.data_dir, self._conn)
+            self._init_schema()
+            migrations.apply(self._conn, current, backup)
+        except Exception:
+            self._conn.close()
+            raise
 
     def close(self) -> None:
         with self._lock:
