@@ -22,6 +22,8 @@ import {
   X,
 } from "lucide-react";
 import { ClipboardEvent, DragEvent, FormEvent, MouseEvent as ReactMouseEvent, useEffect, useMemo, useRef, useState } from "react";
+import { ReadingTabs } from "@/components/ReadingTabs";
+import { lastPage, position, readerKey, recentIds, savePreference, type Position } from "@/lib/reading";
 import { LibraryTools } from "@/components/LibraryTools";
 import { ChapterTreePanel } from "@/components/ChapterTreePanel";
 import { MarkdownMath } from "@/components/MarkdownMath";
@@ -46,6 +48,7 @@ import type {
 } from "@/lib/types";
 
 interface WorkspaceProps {
+  readerId?: string;
   initialJump?: { material_id: string; preview_page_no: number };
   onJumpHandled?: () => void;
   subject: SubjectItem;
@@ -207,7 +210,10 @@ function renderBadgeIcon(kind: "local" | "web_verified" | "web_search" | "model"
   }
 }
 
-export function Workspace({ subject, offlineMode, llmSettings, initialJump, onJumpHandled }: WorkspaceProps) {
+export function Workspace({ subject, offlineMode, llmSettings, initialJump, onJumpHandled, readerId }: WorkspaceProps) {
+  const scope = "reading:" + JSON.stringify([readerId, subject.subject_id]);
+  const [history, setHistory] = useState<Position[]>([]);
+  const [focus, setFocus] = useState(false);
   const [folder, setFolder] = useState("*");
   const [starred, setStarred] = useState(false);
   const [filter, setFilter] = useState("");
@@ -253,6 +259,7 @@ export function Workspace({ subject, offlineMode, llmSettings, initialJump, onJu
   const fileInput = useRef<HTMLInputElement>(null);
   const uploadWorkerRunningRef = useRef<boolean>(false);
   const activeMaterialIdRef = useRef<string | null>(null);
+  const revisionRef = useRef<string | undefined>(undefined);
 
   useEffect(() => {
     try {
@@ -270,11 +277,26 @@ export function Workspace({ subject, offlineMode, llmSettings, initialJump, onJu
 
   useEffect(() => {
     activeMaterialIdRef.current = activeMaterial?.material_id ?? null;
+    revisionRef.current = activeMaterial?.revision_id;
   }, [activeMaterial]);
 
   useEffect(() => {
     chatEndRef.current?.scrollIntoView?.({ behavior: "smooth", block: "end" });
   }, [messages.length]);
+
+  useEffect(() => {
+    if (!activeMaterial || activeMaterial.status !== "ready") return;
+    const id = activeMaterial.material_id;
+    savePreference(readerKey(scope, activeMaterial) + ":page", previewPage);
+    savePreference(scope + ":recent", [id, ...recentIds(scope).filter(old => old !== id)].slice(0, 30));
+  }, [activeMaterial, previewPage, scope]);
+
+  useEffect(() => {
+    if (!focus) return;
+    function leave(e: KeyboardEvent) { if (e.key === "Escape") setFocus(false); }
+    window.addEventListener("keydown", leave);
+    return () => window.removeEventListener("keydown", leave);
+  }, [focus]);
 
   async function refreshMaterials() {
     try {
@@ -285,12 +307,17 @@ export function Workspace({ subject, offlineMode, llmSettings, initialJump, onJu
         const updatedActive = res.materials.find((m) => m.material_id === currentId);
         if (updatedActive) {
           setActiveMaterial(updatedActive);
-          setPreviewPage(page => Math.max(1, Math.min(page, updatedActive.page_count || 1)));
+          const changedVersion = updatedActive.revision_id !== revisionRef.current;
+          setPreviewPage(page => changedVersion ? lastPage(scope, updatedActive)
+            : position(updatedActive, page).page);
         }
       } else if (res.materials.length > 0) {
         const hit = res.materials.find(m => m.material_id === initialJump?.material_id);
-        setActiveMaterial(hit || res.materials[0]);
-        setPreviewPage(hit ? initialJump!.preview_page_no : 1);
+        const recent = recentIds(scope).map(id => res.materials.find(m => m.material_id === id)).find(Boolean);
+        const chosen = hit || recent || res.materials[0];
+        if (hit && recent) setHistory([position(recent, lastPage(scope, recent))]);
+        setActiveMaterial(chosen);
+        setPreviewPage(hit ? position(hit, initialJump!.preview_page_no).page : lastPage(scope, chosen));
         if (initialJump) onJumpHandled?.();
       }
     } catch {
@@ -514,9 +541,32 @@ export function Workspace({ subject, offlineMode, llmSettings, initialJump, onJu
     }));
   }
 
-  function handleOpenPreview(material: MaterialItem, forceReload = false) {
+  function openAt(material: MaterialItem, requested?: number, remember = true) {
+    const page = requested === undefined ? lastPage(scope, material) : position(material, requested).page;
+    if (remember && activeMaterial && (material.material_id !== activeMaterial.material_id || page !== previewPage)) {
+      setHistory(prev => [...prev.slice(-49), position(activeMaterial, previewPage)]);
+    }
     setActiveMaterial(material);
-    setPreviewPage(1);
+    setPreviewPage(page);
+    setActiveCitationRefId(null);
+  }
+
+  function goBack() {
+    for (let i = history.length - 1; i >= 0; i--) {
+      const entry = history[i];
+      const m = materials.find(item => item.material_id === entry.id);
+      if (m && position(m, 1).revision === entry.revision) {
+        setHistory(history.slice(0, i));
+        openAt(m, entry.page, false);
+        return;
+      }
+    }
+    setHistory([]);
+    setErrorBanner("之前的资料已移除或换版。");
+  }
+
+  function handleOpenPreview(material: MaterialItem, forceReload = false) {
+    openAt(material);
     if (forceReload) {
       setPreviewVersion((v) => v + 1);
     }
@@ -629,22 +679,11 @@ export function Workspace({ subject, offlineMode, llmSettings, initialJump, onJu
 
   function handleCitationJump(source: CitationSource) {
     const found = materials.find((m) => m.material_id === source.material_id);
-    if (found) {
-      setActiveMaterial(found);
-    } else {
-      setActiveMaterial({
-        material_id: source.material_id,
-        subject_id: subject.subject_id,
-        chapter_id: null,
-        filename: source.filename,
-        category: "slides",
-        preview_rel_path: "",
-        page_count: source.preview_page_no,
-        status: "ready",
-        created_at: "",
-      });
+    if (!found) {
+      setErrorBanner("引用资料已移除，请检查回收站。");
+      return;
     }
-    setPreviewPage(source.preview_page_no);
+    openAt(found, source.preview_page_no);
     setActiveCitationRefId(source.ref_id);
     setCitationJumpKey((k) => k + 1);
   }
@@ -808,7 +847,7 @@ export function Workspace({ subject, offlineMode, llmSettings, initialJump, onJu
     <div
       ref={workbenchRef}
       data-testid="workspace-three-pane"
-      className="flex h-full min-h-0 w-full overflow-hidden bg-canvas"
+      className={`flex h-full min-h-0 w-full overflow-hidden bg-canvas ${focus && activeMaterial ? "[&>*:not(.reader)]:hidden" : ""}`}
     >
       {/* Left Column: Materials, Async Batch Upload, Collapsible Category Tree & Chapters */}
       <aside
@@ -1204,17 +1243,23 @@ export function Workspace({ subject, offlineMode, llmSettings, initialJump, onJu
       {/* Native Markdown or paginated PDF */}
       <section
         data-testid="workspace-pane-middle"
-        style={{ width: `${paneWidths.middlePct}%` }}
-        className="min-w-0 shrink-0"
+        style={{ width: focus && activeMaterial ? "100%" : `${paneWidths.middlePct}%` }}
+        className="reader flex min-w-0 shrink-0 flex-col"
       >
+        {activeMaterial && <ReadingTabs scope={scope} materials={materials} active={activeMaterial}
+          page={previewPage} back={history.length ? goBack : undefined} open={openAt}
+          focus={focus} toggleFocus={() => setFocus(value => !value)} />}
+        <div className="min-h-0 flex-1">
         {activeMaterial && isMarkdown(activeMaterial.filename) ? (
           <MarkdownPreviewPane
+            storageKey={readerKey(scope, activeMaterial)}
             key={[activeMaterial.material_id, activeMaterial.revision_id, previewVersion, citationJumpKey].join("-")}
             material={activeMaterial}
             onOpenRaw={() => void handleOpenRawFile(activeMaterial)}
           />
         ) : (
           <PdfPreviewPane
+            storageKey={activeMaterial ? readerKey(scope, activeMaterial) : undefined}
             key={activeMaterial?.revision_id}
             material={activeMaterial}
             targetPage={previewPage}
@@ -1226,6 +1271,7 @@ export function Workspace({ subject, offlineMode, llmSettings, initialJump, onJu
             onOpenRawFile={(m) => void handleOpenRawFile(m)}
           />
         )}
+        </div>
       </section>
 
       {/* Middle/Right Resizable Divider */}

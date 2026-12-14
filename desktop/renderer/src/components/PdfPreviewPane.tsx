@@ -11,10 +11,12 @@ import {
   ZoomOut,
 } from "lucide-react";
 import { KeyboardEvent, MouseEvent as ReactMouseEvent, useCallback, useEffect, useRef, useState } from "react";
+import { readPreference, savePreference } from "@/lib/reading";
 import { fetchLocalBinary, getRuntimeConfig } from "@/lib/api";
 import type { MaterialItem } from "@/lib/types";
 
 interface PdfPreviewPaneProps {
+  storageKey?: string;
   material: MaterialItem | null;
   targetPage: number;
   previewVersion?: number;
@@ -73,6 +75,7 @@ async function ensurePdfjsConfigured(pdfjs: typeof import("pdfjs-dist")): Promis
 }
 
 export function PdfPreviewPane({
+  storageKey,
   material,
   targetPage,
   previewVersion = 0,
@@ -92,12 +95,19 @@ export function PdfPreviewPane({
     width: 640,
     height: 600,
   });
+  const restored = useRef("");
   const [totalPages, setTotalPages] = useState<number>(material?.page_count || 1);
   const [loading, setLoading] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [loadedBytes, setLoadedBytes] = useState<Uint8Array | null>(null);
   const [pdfDoc, setPdfDoc] = useState<import("pdfjs-dist").PDFDocumentProxy | null>(null);
-  const [zoom, setZoom] = useState<number>(1.0);
+  const [zoom, setZoom] = useState<number>(() => {
+    const value = storageKey ? readPreference<number>(storageKey + ":zoom", 1) : 1;
+    return Number.isFinite(value) ? clampZoom(value) : 1;
+  });
+  useEffect(() => {
+    if (storageKey) savePreference(storageKey + ":zoom", zoom);
+  }, [storageKey, zoom]);
   const [isPanning, setIsPanning] = useState<boolean>(false);
   const [viewMode, setViewMode] = useState<ViewerMode>(() =>
     isPresentationFilename(material?.filename) ? "slide" : "document"
@@ -120,12 +130,13 @@ export function PdfPreviewPane({
 
   useEffect(() => {
     setViewMode(isPresentationFilename(materialFilename) ? "slide" : "document");
-    setZoom(1.0);
+    if (!storageKey) setZoom(1.0);
     setEditingPage(false);
     setIsPanning(false);
   }, [materialId, materialFilename]);
 
   useEffect(() => {
+    restored.current = "";
     const el = containerRef.current;
     if (el) {
       el.scrollLeft = 0;
@@ -336,6 +347,16 @@ export function PdfPreviewPane({
         const task = page.render({ canvasContext: ctx, viewport });
         renderTask = task;
         await task.promise;
+        const el = containerRef.current;
+        const scrollKey = storageKey + ":scroll:" + targetPage;
+        if (!cancelled && storageKey && el && restored.current !== scrollKey) {
+          const saved = readPreference<number[]>(scrollKey, []);
+          if (Array.isArray(saved) && saved.length === 2 && saved.every(Number.isFinite)) {
+            el.scrollLeft = saved[0];
+            el.scrollTop = saved[1];
+          }
+          restored.current = scrollKey;
+        }
 
         // Pre-warm next page metadata/resources for smoother slide flipping.
         if (!cancelled && clamped < pdfDoc.numPages) {
@@ -616,6 +637,12 @@ export function PdfPreviewPane({
         <div
           ref={containerRef}
           data-testid="pdf-scroll-viewport"
+          onScroll={e => {
+            const key = storageKey + ":scroll:" + targetPage;
+            if (storageKey && restored.current === key) {
+              savePreference(key, [e.currentTarget.scrollLeft, e.currentTarget.scrollTop]);
+            }
+          }}
           data-panning={isPanning ? "true" : "false"}
           onMouseDown={handleViewportMouseDown}
           className={`flex h-full w-full overflow-auto px-6 py-5 pb-16 ${

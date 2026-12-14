@@ -266,7 +266,7 @@ export function App() {
           />
         )}
         {page === "workspace" && activeSubject && (
-          <Workspace key={activeSubject.subject_id} initialJump={jump} onJumpHandled={() => setJump(undefined)} subject={activeSubject} offlineMode={offlineMode} llmSettings={llmSettings} />
+          <Workspace readerId={session.user.user_id} key={activeSubject.subject_id} initialJump={jump} onJumpHandled={() => setJump(undefined)} subject={activeSubject} offlineMode={offlineMode} llmSettings={llmSettings} />
         )}
         {page === "quiz" && activeSubject && (
           <Quiz

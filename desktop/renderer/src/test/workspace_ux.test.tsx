@@ -449,6 +449,40 @@ describe("Workspace UX fixes: Category Tree, Batch Upload, Double-Click Preview 
     expect(middlePane).toHaveStyle({ width: "40%" });
     expect(rightPane).toHaveStyle({ width: "40%" });
   });
+  it("returns from a search hit and restores per-user, per-version PDF reading state", async () => {
+    const pdf = { material_id: "book", revision_id: "v1", filename: "书.pdf", status: "ready",
+      category: "textbook", page_count: 42, created_at: "2026-01-01" };
+    const note = { ...pdf, material_id: "note", filename: "摘要.md", category: "notes", page_count: 1 };
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input).endsWith("/materials")) return jsonResponse({ materials: [note, pdf] });
+      if (String(input).endsWith("/chapters")) return jsonResponse({ chapters: [] });
+      return new Response("sample");
+    }));
+    const props = { subject, offlineMode: false, llmSettings, readerId: "reader" };
+    const hit = { material_id: "book", preview_page_no: 36 };
+    let screenA = render(<Workspace {...props} initialJump={hit} />);
+    expect(await screen.findByTestId("pdf-current-page")).toHaveTextContent("36");
+    fireEvent.click(screen.getByTestId("pdf-zoom-in"));
+    fireEvent.click(screen.getByLabelText("本页书签"));
+    fireEvent.click(screen.getByTestId("material-item-note"));
+    fireEvent.click(screen.getByLabelText("返回上一个阅读位置"));
+    expect(await screen.findByTestId("pdf-current-page")).toHaveTextContent("36");
+    screenA.unmount();
+    screenA = render(<Workspace {...props} />);
+    expect(await screen.findByTestId("pdf-current-page")).toHaveTextContent("36");
+    expect(screen.getByTestId("pdf-zoom-reset")).toHaveTextContent("115%");
+    expect(screen.getByLabelText("本页书签")).toHaveAttribute("aria-pressed", "true");
+    screenA.unmount();
+    const screenB = render(<Workspace {...props} readerId="other" />);
+    await screen.findByTestId("markdown-preview-pane");
+    screenB.unmount();
+    pdf.revision_id = "v2";
+    render(<Workspace {...props} />);
+    expect(await screen.findByTestId("pdf-current-page")).toHaveTextContent("1");
+    expect(screen.getByTestId("pdf-zoom-reset")).toHaveTextContent("100%");
+    expect(screen.getByLabelText("本页书签")).toHaveAttribute("aria-pressed", "false");
+  });
+
   it("reviews conflicts without silent copies and moves a resource independently of its chapter", async () => {
     const note = { material_id: "md_a", category: "notes", filename: "摘要.md", folder: "章节",
       chapter_id: "original", revision_id: "rev", status: "ready", page_count: 1 };

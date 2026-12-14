@@ -1,15 +1,18 @@
 import { BookOpen, Code2, ExternalLink } from "lucide-react";
-import { useEffect, useState } from "react";
+import { readPreference, savePreference } from "@/lib/reading";
+import { useEffect, useState, useRef } from "react";
 import { fetchLocalBinary } from "@/lib/api";
 import type { MaterialItem } from "@/lib/types";
 import { MarkdownMath } from "./MarkdownMath";
 
 interface Props {
+  storageKey?: string;
   material: MaterialItem;
   onOpenRaw: () => void;
 }
 
-export function MarkdownPreviewPane({ material, onOpenRaw }: Props) {
+export function MarkdownPreviewPane({ material, onOpenRaw, storageKey }: Props) {
+  const article = useRef<HTMLElement>(null);
   const [text, setText] = useState<string>();
   const [error, setError] = useState("");
   const [source, setSource] = useState(false);
@@ -26,6 +29,11 @@ export function MarkdownPreviewPane({ material, onOpenRaw }: Props) {
     return () => { active = false; };
   }, [material.material_id]);
 
+  const scrollKey = storageKey + (source ? ":source" : ":read");
+  useEffect(() => {
+    if (storageKey && text && article.current) article.current.scrollTop = readPreference(scrollKey, 0);
+  }, [text, storageKey, scrollKey]);
+
   return (
     <div data-testid="markdown-preview-pane" className="flex h-full flex-col bg-paper">
       <div className="flex h-12 shrink-0 items-center gap-2 border-b border-line px-3">
@@ -37,7 +45,7 @@ export function MarkdownPreviewPane({ material, onOpenRaw }: Props) {
           <ExternalLink size={16} />
         </button>
       </div>
-      <article key={String(source)} className="min-h-0 flex-1 overflow-auto px-[6%] py-6">
+      <article ref={article} onScroll={e => { if (storageKey && text) savePreference(scrollKey, e.currentTarget.scrollTop); }} key={String(source)} className="min-h-0 flex-1 overflow-auto px-[6%] py-6">
         {error ? <p role="alert" className="text-cinnabar-600">{error}</p>
           : text === undefined ? <p role="status">正在读取笔记…</p>
           : source ? <pre className="whitespace-pre-wrap break-words font-mono text-[13px]">{text}</pre>
