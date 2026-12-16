@@ -12,7 +12,21 @@ def _initial(db: sqlite3.Connection) -> None:
         rollback_id TEXT)""")
 
 
-STEPS = (_initial, install)
+def _reading(db: sqlite3.Connection) -> None:
+    db.execute("""CREATE TABLE reading_states(
+        reader TEXT NOT NULL, revision_id TEXT NOT NULL,
+        page INTEGER NOT NULL, zoom REAL NOT NULL, bookmarks TEXT NOT NULL,
+        updated INTEGER NOT NULL, PRIMARY KEY(reader,revision_id))""")
+    db.execute("""CREATE TABLE annotations(id TEXT PRIMARY KEY,reader TEXT NOT NULL,
+        revision_id TEXT NOT NULL, body TEXT NOT NULL)""")
+    db.execute("CREATE INDEX annotations_lookup ON annotations(reader, revision_id)")
+    db.execute("""CREATE TRIGGER clear_reader AFTER DELETE ON library_items BEGIN
+        DELETE FROM reading_states WHERE revision_id=OLD.revision_id;
+        DELETE FROM annotations WHERE revision_id=OLD.revision_id;
+    END""")
+
+
+STEPS = (_initial, install, _reading)
 
 
 def prepare(root: Path, db: sqlite3.Connection) -> tuple[int, str | None]:

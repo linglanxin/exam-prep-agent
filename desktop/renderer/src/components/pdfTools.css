@@ -1,0 +1,28 @@
+.study-text {
+  position:absolute;
+  inset:0;
+  overflow:clip;
+  line-height:1;
+  text-align:initial;
+  transform-origin:0 0;
+  user-select:text;
+  -webkit-text-size-adjust:none;
+}
+.study-text[data-main-rotation="90"] {transform:rotate(90deg) translateY(-100%)}
+.study-text[data-main-rotation="180"] {transform:rotate(180deg) translate(-100%,-100%)}
+.study-text[data-main-rotation="270"] {transform:rotate(270deg) translateX(-100%)}
+.study-text :is(span,br) {
+  color:transparent;
+  position:absolute;
+  white-space:pre;
+  cursor:text;
+  transform-origin:0 0;
+}
+.study-text .reader-match {background:#e9ac2355}
+.study-text ::selection {background:#4285f46e}
+.reader-action {padding:4px 7px;border-radius:5px}
+.reader-action:hover,.reader-action[aria-pressed=true],.reader-action[aria-expanded=true] {
+  background:#f3e8db;
+  color:#864129;
+}
+.reader-action:disabled {opacity:.4}

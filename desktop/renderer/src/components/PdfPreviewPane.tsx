@@ -11,11 +11,15 @@ import {
   ZoomOut,
 } from "lucide-react";
 import { KeyboardEvent, MouseEvent as ReactMouseEvent, useCallback, useEffect, useRef, useState } from "react";
+import { PageOverlay, PdfTools, usePdfTools } from "./PdfTools";
 import { readPreference, savePreference } from "@/lib/reading";
 import { fetchLocalBinary, getRuntimeConfig } from "@/lib/api";
 import type { MaterialItem } from "@/lib/types";
 
 interface PdfPreviewPaneProps {
+  reader?: string;
+  offline?: boolean;
+  onZoom?: (value:number) => void;
   storageKey?: string;
   material: MaterialItem | null;
   targetPage: number;
@@ -75,6 +79,7 @@ async function ensurePdfjsConfigured(pdfjs: typeof import("pdfjs-dist")): Promis
 }
 
 export function PdfPreviewPane({
+  reader, offline = false, onZoom,
   storageKey,
   material,
   targetPage,
@@ -85,6 +90,9 @@ export function PdfPreviewPane({
   onRetryConvert,
   onOpenRawFile,
 }: PdfPreviewPaneProps) {
+  const tools = usePdfTools(material,reader);
+  const { rotation,setRendered,setDraft } = tools;
+  useEffect(() => { setDraft(null); }, [targetPage, setDraft]);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const jumpInputRef = useRef<HTMLInputElement | null>(null);
@@ -107,6 +115,7 @@ export function PdfPreviewPane({
   });
   useEffect(() => {
     if (storageKey) savePreference(storageKey + ":zoom", zoom);
+    onZoom?.(zoom);
   }, [storageKey, zoom]);
   const [isPanning, setIsPanning] = useState<boolean>(false);
   const [viewMode, setViewMode] = useState<ViewerMode>(() =>
@@ -312,7 +321,8 @@ export function PdfPreviewPane({
         const page = await pdfDoc.getPage(clamped);
         if (cancelled) return;
 
-        const baseViewport = page.getViewport({ scale: 1 });
+        const angle = (page.rotate + rotation) % 360;
+        const baseViewport = page.getViewport({ scale: 1, rotation:angle });
         const availW = Math.max(280, containerSize.width - 48);
         const availH = Math.max(240, containerSize.height - 92);
         const widthFit = availW / baseViewport.width;
@@ -323,7 +333,7 @@ export function PdfPreviewPane({
             : Math.max(0.5, Math.min(widthFit, 3.0));
 
         const displayScale = baseFitScale * zoom;
-        const viewport = page.getViewport({ scale: displayScale });
+        const viewport = page.getViewport({ scale: displayScale, rotation:angle });
 
         // Crisp HiDPI backing canvas (especially sharp for PPT slide vector text/diagrams).
         const baseDpr = Math.max(window.devicePixelRatio || 1, 1.5);
@@ -347,6 +357,7 @@ export function PdfPreviewPane({
         const task = page.render({ canvasContext: ctx, viewport });
         renderTask = task;
         await task.promise;
+        if (!cancelled) setRendered({page,viewport,rotation});
         const el = containerRef.current;
         const scrollKey = storageKey + ":scroll:" + targetPage;
         if (!cancelled && storageKey && el && restored.current !== scrollKey) {
@@ -377,6 +388,7 @@ export function PdfPreviewPane({
 
     return () => {
       cancelled = true;
+      setRendered(null);
       if (renderTask) {
         try {
           renderTask.cancel();
@@ -385,9 +397,12 @@ export function PdfPreviewPane({
         }
       }
     };
-  }, [pdfDoc, targetPage, containerSize.width, containerSize.height, zoom, viewMode]);
+  }, [pdfDoc, targetPage, containerSize.width, containerSize.height, zoom, viewMode, rotation, setRendered]);
 
-  const effectiveTotalPages = Math.max(totalPages, material?.page_count || 0, targetPage, 1);
+  useEffect(() => {
+    if (pdfDoc && targetPage > pdfDoc.numPages) onPageChange(pdfDoc.numPages);
+  }, [pdfDoc, targetPage, onPageChange]);
+  const effectiveTotalPages = pdfDoc?.numPages ?? Math.max(totalPages, material?.page_count || 0, targetPage, 1);
 
   const goPrevPage = useCallback(() => {
     if (errorMsg || targetPage <= 1) return;
@@ -447,6 +462,8 @@ export function PdfPreviewPane({
 
       // (b) Normal wheel: quick page switching when unzoomed (scroll zoomed pages normally)
       if (zoom > 1.02) return;
+      if (viewMode === "document" && ((e.deltaY > 0 && el.scrollTop + el.clientHeight < el.scrollHeight - 2)
+        || (e.deltaY < 0 && el.scrollTop > 2))) return;
 
       e.preventDefault();
       const now = Date.now();
@@ -468,7 +485,7 @@ export function PdfPreviewPane({
     return () => {
       el.removeEventListener("wheel", handleWheel);
     };
-  }, [effectiveTotalPages, errorMsg, materialId, onPageChange, targetPage, zoom]);
+  }, [effectiveTotalPages, errorMsg, materialId, onPageChange, targetPage, zoom, viewMode]);
 
   function handlePaneKeyDown(e: KeyboardEvent<HTMLDivElement>) {
     if (editingPage) return;
@@ -493,7 +510,7 @@ export function PdfPreviewPane({
   function handleViewportMouseDown(e: ReactMouseEvent<HTMLDivElement>) {
     if (e.button !== 0 || loading || errorMsg) return;
     const target = e.target as HTMLElement | null;
-    if (target?.closest("button, input, a")) return;
+    if (target?.closest("button, input, a") || (tools.mode !== "平移" && target?.closest(".pdf-surface"))) return;
 
     const el = containerRef.current;
     if (!el) return;
@@ -558,6 +575,7 @@ export function PdfPreviewPane({
       className="flex h-full flex-col bg-stage focus:outline-none"
       data-testid="pdf-preview-pane"
     >
+      {pdfDoc && <PdfTools doc={pdfDoc} tools={tools} offline={offline} go={onPageChange} />}
       {/* Top Toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-paper/90 px-3.5 py-2 backdrop-blur-sm">
         <div className="min-w-0 flex-1">
@@ -565,7 +583,7 @@ export function PdfPreviewPane({
             {material.filename}
           </p>
           <p className="truncate text-[11px] text-ink-400">
-            左/右边缘点击或滚轮切页 · Ctrl+滚轮缩放 · 放大后按住左键拖拽移动 · 双击下方页码直达
+            滚动至页尾翻页 · Ctrl+滚轮缩放 · 平移模式可拖动页面
           </p>
         </div>
         <div className="flex shrink-0 items-center gap-1.5">
@@ -696,6 +714,7 @@ export function PdfPreviewPane({
 
           {!loading && !errorMsg && (
             <div className="m-auto flex shrink-0 flex-col items-center">
+              <div className="pdf-surface relative">
               <canvas
                 ref={canvasRef}
                 onDoubleClick={() => {
@@ -713,6 +732,8 @@ export function PdfPreviewPane({
                     : ""
                 }`}
               />
+              <PageOverlay tools={tools} canEdit={!offline && tools.canWrite} />
+              </div>
               <span
                 className={`mt-2 font-mono text-2xs tabular-nums ${
                   isSlideMode ? "text-ink-300/80" : "text-ink-400"
@@ -725,7 +746,7 @@ export function PdfPreviewPane({
         </div>
 
         {/* (a) Left & Right Edge Click Zones for Previous / Next Page */}
-        {!loading && !errorMsg && (
+        {!loading && !errorMsg && (!pdfDoc || tools.mode === "平移") && (
           <>
             <button
               type="button"

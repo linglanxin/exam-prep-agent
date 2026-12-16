@@ -307,6 +307,16 @@ export const api = {
     localRequest<{ materials: MaterialItem[] }>(`/local/subjects/${subjectId}/materials`),
   setSemester: (sid: string, semester: string) => localRequest<{ semester: string }>(
     `/local/subjects/${sid}/semester`, { method: "PATCH", body: JSON.stringify({ semester }) }),
+  readerStates: (sid: string, reader: string) =>
+    localRequest<{states: import("./reading").StoredReading[]}>(`/local/subjects/${sid}/reading?reader=${encodeURIComponent(reader)}`),
+  saveReading: (mid: string, data: object) => localRequest(`/local/materials/${mid}/reading`,
+    { method: "PUT", body: JSON.stringify(data) }),
+  annotations: (mid: string, params: string) =>
+    localRequest<{annotations: import("./reading").Annotation[]}>(`/local/materials/${mid}/annotations?${params}`),
+  annotate: (mid: string, data: object) =>
+    localRequest<import("./reading").Annotation>(`/local/materials/${mid}/annotations`, {method:"POST", body: JSON.stringify(data)}),
+  removeAnnotation: (mid: string, id: string, params: string) =>
+    localRequest(`/local/materials/${mid}/annotations/${id}?${params}`, {method:"DELETE"}),
   searchLibrary: (query: string, subjectId?: string) => {
     const params = new URLSearchParams({ q: query });
     if (subjectId) params.set("subject_id", subjectId);

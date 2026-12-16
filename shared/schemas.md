@@ -453,6 +453,13 @@ All endpoints below require `X-Local-Token`.
 - PATCH /local/subjects/{id}/library accepts material_ids (nonempty, max 500) and optional folder, tags, favorite, trashed, display_name. Changes apply atomically within one course. Empty display_name clears alias. Returns {updated: integer}. Unknown IDs return 404 NOT_FOUND. Invalid folder segments or operations return 400 INVALID_REQUEST or 422 VALIDATION_ERROR.
 - GET /local/library/search?q=...&subject_id=... uses a required query and optional course filter, returns {hits: [{subject_id,material_id,filename,preview_page_no,snippet}]}, at most 80 results, one per resource, no cloud requests.
 
+#### Local reader (P2)
+
+All endpoints below use the same local token and Origin checks. reader is the desktop profile ID for partitioning preferences on the user's machine, not an authentication credential. Only active materials can be addressed. Hidden/missing resources return 404 NOT_FOUND. Stale revisions or out-of-bounds anchors return 400 INVALID_REQUEST. Payload validation uses 422 VALIDATION_ERROR.
+
+- GET /local/subjects/{id}/reading?reader=... returns {states:[{material_id, revision_id, page, zoom, bookmarks, updated}]} newest first. Page numbers are 1-based. PUT /local/materials/{id}/reading accepts {reader,revision_id,page?,zoom?,bookmarks?}, merging supplied fields and returning {saved:true}. The offline client reads persisted data without writing to SQLite.
+- GET /local/materials/{id}/annotations?reader=...&revision_id=... returns {annotations:[{id,page,rotation,rects,quote,before,after,note}]}. POST /local/materials/{id}/annotations takes the same fields except id, plus reader and revision_id. Returns the created object. DELETE /local/materials/{id}/annotations/{annotation_id}?reader=...&revision_id=... returns {deleted:true}. Rects use normalized [left,top,width,height] at the recorded clockwise display rotation relative to the native preview. Empty quote means a manual area. No source files are edited.
+
 ### 5.4 AI Tutor Chat & Mode B Prompt Pack
 
 - `POST /local/subjects/{id}/chat`

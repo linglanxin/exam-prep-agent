@@ -23,7 +23,7 @@ import {
 } from "lucide-react";
 import { ClipboardEvent, DragEvent, FormEvent, MouseEvent as ReactMouseEvent, useEffect, useMemo, useRef, useState } from "react";
 import { ReadingTabs } from "@/components/ReadingTabs";
-import { lastPage, position, readerKey, recentIds, savePreference, type Position } from "@/lib/reading";
+import { hydrateReading, persistReading, readPreference, lastPage, position, readerKey, recentIds, savePreference, type Position } from "@/lib/reading";
 import { LibraryTools } from "@/components/LibraryTools";
 import { ChapterTreePanel } from "@/components/ChapterTreePanel";
 import { MarkdownMath } from "@/components/MarkdownMath";
@@ -212,6 +212,10 @@ function renderBadgeIcon(kind: "local" | "web_verified" | "web_search" | "model"
 
 export function Workspace({ subject, offlineMode, llmSettings, initialJump, onJumpHandled, readerId }: WorkspaceProps) {
   const scope = "reading:" + JSON.stringify([readerId, subject.subject_id]);
+  const [sideId, setSideId] = useState("");
+  const [sidePage, setSidePage] = useState(1);
+  const loadedReading = useRef(false);
+  const readerUnavailable = useRef(false);
   const [history, setHistory] = useState<Position[]>([]);
   const [focus, setFocus] = useState(false);
   const [folder, setFolder] = useState("*");
@@ -287,7 +291,10 @@ export function Workspace({ subject, offlineMode, llmSettings, initialJump, onJu
   useEffect(() => {
     if (!activeMaterial || activeMaterial.status !== "ready") return;
     const id = activeMaterial.material_id;
-    savePreference(readerKey(scope, activeMaterial) + ":page", previewPage);
+    const key = readerKey(scope, activeMaterial);
+    savePreference(key + ":page", previewPage);
+    if (!offlineMode && !readerUnavailable.current) persistReading(readerId,activeMaterial,{page:previewPage,bookmarks:readPreference(key + ":bookmarks",[])},
+      () => setErrorBanner("阅读进度仅保存在本机缓存，未写入资料库。"));
     savePreference(scope + ":recent", [id, ...recentIds(scope).filter(old => old !== id)].slice(0, 30));
   }, [activeMaterial, previewPage, scope]);
 
@@ -301,6 +308,11 @@ export function Workspace({ subject, offlineMode, llmSettings, initialJump, onJu
   async function refreshMaterials() {
     try {
       const res = await api.listMaterials(subject.subject_id);
+      if (readerId && !loadedReading.current && res.materials.some(m => m.revision_id)) {
+        try { await hydrateReading(scope, readerId, subject.subject_id, res.materials); }
+        catch { readerUnavailable.current = true; setErrorBanner("未能读取资料库阅读进度，本次仅使用本机缓存。"); }
+        loadedReading.current = true;
+      }
       setMaterials(res.materials);
       const currentId = activeMaterialIdRef.current;
       if (currentId) {
@@ -843,6 +855,11 @@ export function Workspace({ subject, offlineMode, llmSettings, initialJump, onJu
     });
   }
 
+  const side = materials.find(m => m.material_id === sideId && m.material_id !== activeMaterial?.material_id);
+  function persist(m: MaterialItem, patch: {page?:number; zoom?:number; bookmarks?:number[]}) {
+    if (!offlineMode && !readerUnavailable.current) persistReading(readerId,m,patch,()=>setErrorBanner("阅读状态未写入资料库"));
+  }
+
   return (
     <div
       ref={workbenchRef}
@@ -1247,9 +1264,26 @@ export function Workspace({ subject, offlineMode, llmSettings, initialJump, onJu
         className="reader flex min-w-0 shrink-0 flex-col"
       >
         {activeMaterial && <ReadingTabs scope={scope} materials={materials} active={activeMaterial}
+          offline={offlineMode} onMarks={bookmarks => persist(activeMaterial,{bookmarks})}
           page={previewPage} back={history.length ? goBack : undefined} open={openAt}
           focus={focus} toggleFocus={() => setFocus(value => !value)} />}
-        <div className="min-h-0 flex-1">
+        {activeMaterial && materials.length > 1 && <div className="flex items-center gap-2 border-b border-line bg-paper px-2 py-1 text-xs">
+          <label className="flex min-w-0 flex-1 items-center gap-2">对照
+            <select aria-label="分屏对照" className="min-w-0 flex-1 truncate bg-transparent" value={side?.material_id || ""}
+              onChange={e => {
+                const next = materials.find(m => m.material_id === e.target.value);
+                setSideId(next?.material_id || "");
+                setSidePage(next ? lastPage(scope,next) : 1);
+              }}>
+              <option value="">选择第二份资料</option>
+              {materials.filter(m=>m.material_id!==activeMaterial.material_id).map(m=>
+                <option key={m.material_id} value={m.material_id}>{[m.folder,m.display_name || m.filename].filter(Boolean).join("/")}</option>)}
+            </select>
+          </label>
+          {side && <button onClick={() => setSideId("")}>关闭分屏</button>}
+        </div>}
+        <div className="flex min-h-0 flex-1 overflow-auto">
+        <div className={side ? "min-w-[300px] flex-1" : "min-w-0 flex-1"}>
         {activeMaterial && isMarkdown(activeMaterial.filename) ? (
           <MarkdownPreviewPane
             storageKey={readerKey(scope, activeMaterial)}
@@ -1261,6 +1295,8 @@ export function Workspace({ subject, offlineMode, llmSettings, initialJump, onJu
           <PdfPreviewPane
             storageKey={activeMaterial ? readerKey(scope, activeMaterial) : undefined}
             key={activeMaterial?.revision_id}
+            reader={readerId} offline={offlineMode}
+            onZoom={zoom => activeMaterial && persist(activeMaterial,{zoom})}
             material={activeMaterial}
             targetPage={previewPage}
             previewVersion={previewVersion}
@@ -1271,6 +1307,18 @@ export function Workspace({ subject, offlineMode, llmSettings, initialJump, onJu
             onOpenRawFile={(m) => void handleOpenRawFile(m)}
           />
         )}
+        </div>
+        {side && <div key={side.revision_id || side.material_id} className="min-w-[300px] flex-1 border-l-2 border-line">
+          {isMarkdown(side.filename) ?
+            <MarkdownPreviewPane storageKey={readerKey(scope,side)} material={side} onOpenRaw={()=>void handleOpenRawFile(side)} /> :
+            <PdfPreviewPane storageKey={readerKey(scope,side)} material={side} targetPage={sidePage}
+              reader={readerId} offline={offlineMode} onZoom={zoom => persist(side,{zoom})}
+              onPageChange={page => {
+                setSidePage(page);
+                savePreference(readerKey(scope,side)+":page",page);
+                persist(side,{page});
+              }} onOpenRawFile={m=>void handleOpenRawFile(m)} />}
+        </div>}
         </div>
       </section>
 

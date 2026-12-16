@@ -30,6 +30,10 @@ def test_import_review(tmp_path):
         old = store.get_material(mid)
         store.insert_exam_question(question_id="old", subject_id=sid, material_id=mid,
                                    chapter_id=old["chapter_id"], question_type="choice", stem_md="old")
+        old_key = {"reader": "student", "revision_id": old["revision_id"]}
+        anchor = f"/local/materials/{mid}/annotations"
+        assert client.post(anchor, headers=headers, json=dict(old_key, page=1, rects=[[0,0,.3,.25]],
+                                                             note="旧版批注")).is_success
         def revise():
             r = client.post(f"/local/subjects/{sid}/materials", headers=headers,
                             files={"file": ("笔记.md", "新算法".encode())},
@@ -46,6 +50,12 @@ def test_import_review(tmp_path):
         assert client.patch(f"/local/subjects/{sid}/library", headers=headers,
                             json={"material_ids": [archived["material_id"]], "trashed": False}).is_success
         assert store.get_exam_question("old")["material_id"] == archived["material_id"]
+        assert client.get(anchor, headers=headers, params=old_key).status_code == 400
+        new_key = old_key | {"revision_id":store.get_material(mid)["revision_id"]}
+        assert not client.get(anchor, headers=headers, params=new_key).json()["annotations"]
+        restored = f"/local/materials/{archived['material_id']}/annotations"
+        marks = client.get(restored, headers=headers, params=old_key).json()["annotations"]
+        assert marks[0]["note"] == "旧版批注"
         assert client.patch(f"/local/subjects/{sid}/library", headers=headers,
                             json={"material_ids": [archived["material_id"]], "trashed": True}).is_success
         assert client.patch(f"/local/subjects/{sid}/semester", headers=headers,
