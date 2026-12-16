@@ -61,6 +61,7 @@ Every non-2xx response from both `cloud_helper` and `local_agent` MUST return JS
 | `403` | `INVITE_CODE_REQUIRED` | `cloud_helper` | `require_invite_code = true` and `invite_code` missing |
 | `403` | `INVALID_INVITE_CODE` | `cloud_helper` | Invite code does not exist, already used, or revoked |
 | `404` | `NOT_FOUND` | Both | Target user, subject, material, task, question, or figure index not found |
+| `409` | `NOTE_CONFLICT` | `local_agent` | Note revision changed since opening |
 | `409` | `EMAIL_ALREADY_EXISTS` | `cloud_helper` | Email already registered |
 | `413` | `FILE_TOO_LARGE` | Both | Upload exceeds `MAX_UPLOAD_MB` (`50MB`) or URL body exceeds `10MB` |
 | `422` | `VALIDATION_ERROR` | Both | Schema validation failed |
@@ -459,6 +460,12 @@ All endpoints below use the same local token and Origin checks. reader is the de
 
 - GET /local/subjects/{id}/reading?reader=... returns {states:[{material_id, revision_id, page, zoom, bookmarks, updated}]} newest first. Page numbers are 1-based. PUT /local/materials/{id}/reading accepts {reader,revision_id,page?,zoom?,bookmarks?}, merging supplied fields and returning {saved:true}. The offline client reads persisted data without writing to SQLite.
 - GET /local/materials/{id}/annotations?reader=...&revision_id=... returns {annotations:[{id,page,rotation,rects,quote,before,after,note}]}. POST /local/materials/{id}/annotations takes the same fields except id, plus reader and revision_id. Returns the created object. DELETE /local/materials/{id}/annotations/{annotation_id}?reader=...&revision_id=... returns {deleted:true}. Rects use normalized [left,top,width,height] at the recorded clockwise display rotation relative to the native preview. Empty quote means a manual area. No source files are edited.
+
+#### Course Markdown notes (P3)
+
+- GET /local/subjects/{id}/notes returns {notes:[{material_id,revision_id,editable,links:[{offset,label,target,anchor,context}],headings:string[]}]}. Metadata only. Read Markdown via the controlled preview endpoint. Links reference stable IDs within the same course. Unresolved targets are null, deleted target IDs stay unbound.
+- POST /local/subjects/{id}/notes creates an editable Markdown material. PUT /local/subjects/{id}/notes/{mid} updates only an app-created note. Payload {title,body,links,headings,expected_revision?}. Body at most 2 million characters. Updates require the previous revision. Returns the new MaterialItem. 409 NOTE_CONFLICT means stale content or external modification. 400 INVALID_REQUEST covers invalid names or foreign bindings. 404 NOT_FOUND covers inaccessible resources. No model calls.
+- PUT /local/subjects/{id}/notes/{mid}/index receives {expected_revision,links,headings} for imported or editable Markdown. Only the derived index changes. Returns {saved:true}. Link offsets use UTF-16 code units from the start of the Markdown source.
 
 ### 5.4 AI Tutor Chat & Mode B Prompt Pack
 

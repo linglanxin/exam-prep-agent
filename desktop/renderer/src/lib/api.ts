@@ -307,6 +307,12 @@ export const api = {
     localRequest<{ materials: MaterialItem[] }>(`/local/subjects/${subjectId}/materials`),
   setSemester: (sid: string, semester: string) => localRequest<{ semester: string }>(
     `/local/subjects/${sid}/semester`, { method: "PATCH", body: JSON.stringify({ semester }) }),
+  notes: (sid: string) => localRequest<{notes: import("./wiki").Index[]}>(`/local/subjects/${sid}/notes`),
+  saveNote: (sid: string, mid: string, payload: object) =>
+    localRequest<MaterialItem>(`/local/subjects/${sid}/notes${mid ? "/" + mid : ""}`,
+      { method: mid ? "PUT" : "POST", body: JSON.stringify(payload) }),
+  indexNote: (sid: string, mid: string, payload: object) =>
+    localRequest(`/local/subjects/${sid}/notes/${mid}/index`, {method:"PUT", body: JSON.stringify(payload)}),
   readerStates: (sid: string, reader: string) =>
     localRequest<{states: import("./reading").StoredReading[]}>(`/local/subjects/${sid}/reading?reader=${encodeURIComponent(reader)}`),
   saveReading: (mid: string, data: object) => localRequest(`/local/materials/${mid}/reading`,

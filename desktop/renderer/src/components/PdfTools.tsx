@@ -161,7 +161,7 @@ export function PageOverlay({tools, canEdit}: {tools: Tools; canEdit: boolean}) 
   </div>;
 }
 
-export function PdfTools({doc,tools,go,offline}: {doc: PDFDocumentProxy; tools: Tools; go:(page:number)=>void;offline:boolean}) {
+export function PdfTools({doc,tools,go,offline,excerpt}: {excerpt?:(quote:string)=>void;doc: PDFDocumentProxy; tools: Tools; go:(page:number)=>void;offline:boolean}) {
   const [panel, setPanel] = useState("");
   const [text,setText] = useState("");
   const [rows,setRows] = useState<Target[]>([]);
@@ -231,6 +231,7 @@ export function PdfTools({doc,tools,go,offline}: {doc: PDFDocumentProxy; tools: 
     }}>
       <input className="input min-w-0 flex-1 !h-7 !text-xs" value={note} aria-label="批注内容" maxLength={4000}
         onChange={e=>setNote(e.target.value)} placeholder="添加备注（可选）" />
+      {excerpt && <button type="button" onClick={()=>{excerpt(draft.quote);tools.setDraft(null);}}>摘到笔记</button>}
       <button disabled={saving} className="text-clay-700">保存高亮</button>
       <button type="button" onClick={() => tools.setDraft(null)}>取消</button>
     </form>}

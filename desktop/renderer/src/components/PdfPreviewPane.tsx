@@ -18,6 +18,7 @@ import type { MaterialItem } from "@/lib/types";
 
 interface PdfPreviewPaneProps {
   reader?: string;
+  onExcerpt?: (quote:string)=>void;
   offline?: boolean;
   onZoom?: (value:number) => void;
   storageKey?: string;
@@ -79,7 +80,7 @@ async function ensurePdfjsConfigured(pdfjs: typeof import("pdfjs-dist")): Promis
 }
 
 export function PdfPreviewPane({
-  reader, offline = false, onZoom,
+  reader, offline = false, onZoom, onExcerpt,
   storageKey,
   material,
   targetPage,
@@ -575,7 +576,7 @@ export function PdfPreviewPane({
       className="flex h-full flex-col bg-stage focus:outline-none"
       data-testid="pdf-preview-pane"
     >
-      {pdfDoc && <PdfTools doc={pdfDoc} tools={tools} offline={offline} go={onPageChange} />}
+      {pdfDoc && <PdfTools excerpt={onExcerpt} doc={pdfDoc} tools={tools} offline={offline} go={onPageChange} />}
       {/* Top Toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-paper/90 px-3.5 py-2 backdrop-blur-sm">
         <div className="min-w-0 flex-1">

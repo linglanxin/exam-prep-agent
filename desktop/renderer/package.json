@@ -24,7 +24,11 @@
     "rehype-sanitize": "^6.0.0",
     "katex": "^0.16.21",
     "dompurify": "^3.2.4",
-    "html5-qrcode": "^2.3.8"
+    "html5-qrcode": "^2.3.8",
+    "unified": "11.0.5",
+    "remark-parse": "11.0.0",
+    "unist-util-visit": "5.2.0",
+    "@types/mdast": "4.0.4"
   },
   "devDependencies": {
     "@types/react": "^19.0.0",

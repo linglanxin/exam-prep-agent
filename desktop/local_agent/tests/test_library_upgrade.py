@@ -38,7 +38,7 @@ def legacy(tmp_path, monkeypatch):
             store.update_question_mastery("q", "wrong")
             assert len(set(ids)) == 4
     with sqlite3.connect(root / "local_agent.db") as db:
-        db.executescript("DROP TRIGGER clear_reader; DROP TABLE annotations; DROP TABLE reading_states; DROP VIEW active_questions; DROP VIEW active_materials; DROP VIEW library;"
+        db.executescript("DROP TABLE resource_links; DROP TABLE note_index; DROP TRIGGER clear_reader; DROP TABLE annotations; DROP TABLE reading_states; DROP VIEW active_questions; DROP VIEW active_materials; DROP VIEW library;"
                          "ALTER TABLE subjects DROP COLUMN semester; DROP TRIGGER library_track; DROP TABLE library_items; DROP TABLE schema_migrations;")
     return root, sid, ids, fig
 

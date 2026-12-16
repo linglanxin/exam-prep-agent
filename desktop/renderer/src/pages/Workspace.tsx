@@ -22,6 +22,7 @@ import {
   X,
 } from "lucide-react";
 import { ClipboardEvent, DragEvent, FormEvent, MouseEvent as ReactMouseEvent, useEffect, useMemo, useRef, useState } from "react";
+import { NoteDesk, useNotes } from "@/components/NoteDesk";
 import { ReadingTabs } from "@/components/ReadingTabs";
 import { hydrateReading, persistReading, readPreference, lastPage, position, readerKey, recentIds, savePreference, type Position } from "@/lib/reading";
 import { LibraryTools } from "@/components/LibraryTools";
@@ -855,6 +856,12 @@ export function Workspace({ subject, offlineMode, llmSettings, initialJump, onJu
     });
   }
 
+  const notes = useNotes(subject.subject_id,scope,materials,offlineMode,openAt,refreshMaterials);
+  function excerpt(m:MaterialItem,page:number,quote:string) {
+    const source = "[["+m.filename+"#page="+page+"]]";
+    notes.append((quote ? "> "+quote.replaceAll("\n","\n> ")+"\n\n" : "")+source,m);
+    setFocus(false);
+  }
   const side = materials.find(m => m.material_id === sideId && m.material_id !== activeMaterial?.material_id);
   function persist(m: MaterialItem, patch: {page?:number; zoom?:number; bookmarks?:number[]}) {
     if (!offlineMode && !readerUnavailable.current) persistReading(readerId,m,patch,()=>setErrorBanner("阅读状态未写入资料库"));
@@ -1286,6 +1293,8 @@ export function Workspace({ subject, offlineMode, llmSettings, initialJump, onJu
         <div className={side ? "min-w-[300px] flex-1" : "min-w-0 flex-1"}>
         {activeMaterial && isMarkdown(activeMaterial.filename) ? (
           <MarkdownPreviewPane
+            index={notes.indexes.find(i=>i.material_id===activeMaterial.material_id && i.revision_id===activeMaterial.revision_id)}
+            jump={notes.jump} consumed={()=>notes.setJump(undefined)} follow={notes.follow}
             storageKey={readerKey(scope, activeMaterial)}
             key={[activeMaterial.material_id, activeMaterial.revision_id, previewVersion, citationJumpKey].join("-")}
             material={activeMaterial}
@@ -1296,6 +1305,7 @@ export function Workspace({ subject, offlineMode, llmSettings, initialJump, onJu
             storageKey={activeMaterial ? readerKey(scope, activeMaterial) : undefined}
             key={activeMaterial?.revision_id}
             reader={readerId} offline={offlineMode}
+            onExcerpt={quote=>activeMaterial && excerpt(activeMaterial,previewPage,quote)}
             onZoom={zoom => activeMaterial && persist(activeMaterial,{zoom})}
             material={activeMaterial}
             targetPage={previewPage}
@@ -1310,9 +1320,9 @@ export function Workspace({ subject, offlineMode, llmSettings, initialJump, onJu
         </div>
         {side && <div key={side.revision_id || side.material_id} className="min-w-[300px] flex-1 border-l-2 border-line">
           {isMarkdown(side.filename) ?
-            <MarkdownPreviewPane storageKey={readerKey(scope,side)} material={side} onOpenRaw={()=>void handleOpenRawFile(side)} /> :
+            <MarkdownPreviewPane index={notes.indexes.find(i=>i.material_id===side.material_id)} follow={notes.follow} storageKey={readerKey(scope,side)} material={side} onOpenRaw={()=>void handleOpenRawFile(side)} /> :
             <PdfPreviewPane storageKey={readerKey(scope,side)} material={side} targetPage={sidePage}
-              reader={readerId} offline={offlineMode} onZoom={zoom => persist(side,{zoom})}
+              reader={readerId} offline={offlineMode} onExcerpt={quote=>excerpt(side,sidePage,quote)} onZoom={zoom => persist(side,{zoom})}
               onPageChange={page => {
                 setSidePage(page);
                 savePreference(readerKey(scope,side)+":page",page);
@@ -1350,6 +1360,11 @@ export function Workspace({ subject, offlineMode, llmSettings, initialJump, onJu
         style={{ width: `${rightPct}%` }}
         className="flex min-w-0 flex-1 flex-col bg-paper"
       >
+        <nav className="flex shrink-0 gap-1 border-b border-line px-3 py-1 text-sm" aria-label="阅读工具">
+          {(["AI","笔记","关联"] as const).map(name=><button key={name} className="reader-action"
+            aria-pressed={notes.panel===name} onClick={()=>notes.setPanel(name)}>{name==="AI"?"AI 助教":name}</button>)}
+        </nav>
+        {notes.panel !== "AI" ? <NoteDesk notes={notes} active={activeMaterial} page={previewPage} /> : <>
         <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-line bg-paper px-4">
           <div className="seg">
             <button
@@ -1641,6 +1656,7 @@ export function Workspace({ subject, offlineMode, llmSettings, initialJump, onJu
             </div>
           </div>
         </form>
+        </>}
       </section>
 
       {contextMenu && (

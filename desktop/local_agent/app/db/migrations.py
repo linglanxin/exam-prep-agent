@@ -26,7 +26,18 @@ def _reading(db: sqlite3.Connection) -> None:
     END""")
 
 
-STEPS = (_initial, install, _reading)
+def _notes(db: sqlite3.Connection) -> None:
+    db.execute("""CREATE TABLE note_index(
+        material_id TEXT PRIMARY KEY REFERENCES materials(material_id) ON DELETE CASCADE,
+        revision_id TEXT NOT NULL, editable INTEGER NOT NULL, headings TEXT NOT NULL)""")
+    db.execute("""CREATE TABLE resource_links(
+        source TEXT REFERENCES note_index(material_id) ON DELETE CASCADE,
+        offset INTEGER, label TEXT NOT NULL, target TEXT, anchor TEXT NOT NULL, context TEXT NOT NULL,
+        PRIMARY KEY(source,offset))""")
+    db.execute("CREATE INDEX backlinks ON resource_links(target)")
+
+
+STEPS = (_initial, install, _reading, _notes)
 
 
 def prepare(root: Path, db: sqlite3.Connection) -> tuple[int, str | None]:

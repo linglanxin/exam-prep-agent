@@ -13,6 +13,7 @@ interface MarkdownMathProps {
   onCitationClick?: (source: CitationSource) => void;
   className?: string;
   documentMode?: boolean;
+  onWiki?: (offset:number)=>void;
   inline?: boolean;
 }
 
@@ -75,6 +76,7 @@ export function MarkdownMath({
   onCitationClick,
   className = "",
   documentMode = false,
+  onWiki,
   inline = false,
 }: MarkdownMathProps) {
   const sourceById = new Map(sources.map((s) => [s.ref_id, s]));
@@ -95,6 +97,11 @@ export function MarkdownMath({
           ...(documentMode ? { img: ({ alt }: { alt?: string }) => <span>[图片 · {alt || "未加载"}]</span> } : {}),
           ...(inline ? { p: ({ children }) => <span>{children}</span> } : {}),
           a: ({ href, children }) => {
+            if (documentMode && onWiki && href && /^#wiki-[0-9]+$/.test(href)) {
+              const offset = Number(href.slice(6));
+              return <button data-wiki={offset} className="font-semibold text-clay-700 underline decoration-dotted underline-offset-4"
+                onClick={()=>onWiki(offset)}>{children}</button>;
+            }
             if (href && href.startsWith("#cite-")) {
               const refId = href.slice("#cite-".length);
               const source = sourceById.get(refId);

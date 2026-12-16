@@ -5,13 +5,19 @@ import { fetchLocalBinary } from "@/lib/api";
 import type { MaterialItem } from "@/lib/types";
 import { MarkdownMath } from "./MarkdownMath";
 
+import { renderLinks, type Index, type Link } from "@/lib/wiki";
+
 interface Props {
+  index?: Index;
+  follow?: (src:Index,link:Link)=>void;
+  jump?: {id:string;offset?:number;anchor?:string};
+  consumed?: ()=>void;
   storageKey?: string;
   material: MaterialItem;
   onOpenRaw: () => void;
 }
 
-export function MarkdownPreviewPane({ material, onOpenRaw, storageKey }: Props) {
+export function MarkdownPreviewPane({ material, onOpenRaw, storageKey, index, follow, jump, consumed }: Props) {
   const article = useRef<HTMLElement>(null);
   const [text, setText] = useState<string>();
   const [error, setError] = useState("");
@@ -45,6 +51,25 @@ export function MarkdownPreviewPane({ material, onOpenRaw, storageKey }: Props) 
     if (storageKey && text && article.current) article.current.scrollTop = readPreference(scrollKey, 0);
   }, [text, storageKey, scrollKey]);
 
+  const [warning,setWarning] = useState("");
+  useEffect(() => {
+    if (!jump || jump.id!==material.material_id || text===undefined || !article.current) return;
+    if (source) {setSource(false);return;}
+    if (jump.offset!==undefined && !index) return;
+    const root = article.current;
+    const anchor = jump.anchor || "";
+    const matches = jump.offset!==undefined
+      ? Array.from(root.querySelectorAll<HTMLElement>(`[data-wiki="${jump.offset}"]`))
+      : anchor.startsWith("^") ? Array.from(root.querySelectorAll<HTMLElement>("p,li")).filter(el=>el.textContent?.trim().endsWith(anchor))
+      : Array.from(root.querySelectorAll<HTMLElement>("h1,h2,h3,h4,h5,h6")).filter(el=>el.textContent?.trim()===anchor);
+    setWarning("");
+    if (matches.length===1) {
+      matches[0].scrollIntoView?.({block:"center"});
+      matches[0].animate?.([{background:"#ffdc88"},{background:"transparent"}],1800);
+    } else if (anchor || jump.offset!==undefined) setWarning("链接位置有变化或有重名标题，请在关联面板检查。");
+    consumed?.();
+  },[jump,material.material_id,text,index,source,consumed]);
+
   return (
     <div data-testid="markdown-preview-pane" className="flex h-full flex-col bg-paper">
       <div className="flex h-12 shrink-0 items-center gap-2 border-b border-line px-3">
@@ -57,6 +82,7 @@ export function MarkdownPreviewPane({ material, onOpenRaw, storageKey }: Props) 
           <ExternalLink size={16} />
         </button>
       </div>
+      {warning && <p role="alert" className="px-3 text-xs text-clay-700">{warning}</p>}
       {outline && !source && <div className="max-h-52 overflow-auto border-b border-line bg-raised p-2 text-xs">
         <input type="search" placeholder="查找笔记正文" className="input !h-8 w-full" value={query}
           onChange={e => setQuery(e.target.value)} />
@@ -74,7 +100,8 @@ export function MarkdownPreviewPane({ material, onOpenRaw, storageKey }: Props) 
         {error ? <p role="alert" className="text-cinnabar-600">{error}</p>
           : text === undefined ? <p role="status">正在读取笔记…</p>
           : source ? <pre className="whitespace-pre-wrap break-words font-mono text-[13px]">{text}</pre>
-          : <MarkdownMath content={text} documentMode className="note-reader" />}
+          : <MarkdownMath content={index ? renderLinks(text,index.links) : text}
+            onWiki={offset=>{const link=index?.links.find(l=>l.offset===offset);if(index && link)follow?.(index,link);}} documentMode className="note-reader" />}
       </article>
     </div>
   );
