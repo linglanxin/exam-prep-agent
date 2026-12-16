@@ -159,7 +159,7 @@ def test_gate3_concept_miss_web_verified_and_unsupported_provider(tmp_path: Path
         r_web = client.post(
             f"/local/subjects/{sid}/chat",
             headers=headers,
-            json={"mode": "concept", "query": "拜占庭容错协议的核心容错阈值是什么？"},
+            json={"allow_web": True, "mode": "concept", "query": "拜占庭容错协议的核心容错阈值是什么？"},
         )
         assert r_web.status_code == 200
         b_web = r_web.json()
@@ -235,7 +235,7 @@ def test_gate3_solve_problem_three_tier_ladder(tmp_path: Path) -> None:
         r_tier2 = client.post(
             f"/local/subjects/{sid}/chat",
             headers=headers,
-            json={"mode": "solve_problem", "query": "求解一道背包动态规划陌生题目"},
+            json={"allow_web": True, "mode": "solve_problem", "query": "求解一道背包动态规划陌生题目"},
         )
         assert r_tier2.status_code == 200
         b2 = r_tier2.json()
@@ -250,7 +250,7 @@ def test_gate3_solve_problem_three_tier_ladder(tmp_path: Path) -> None:
         r_tier3 = client.post(
             f"/local/subjects/{sid}/chat",
             headers=headers,
-            json={"mode": "solve_problem", "query": "请推导这道陌生题目的最优解"},
+            json={"allow_web": True, "mode": "solve_problem", "query": "请推导这道陌生题目的最优解"},
         )
         assert r_tier3.status_code == 200
         b3 = r_tier3.json()

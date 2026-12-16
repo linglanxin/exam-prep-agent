@@ -40,6 +40,8 @@ export interface SystemStatus {
 export type LLMProvider = "deepseek" | "openai" | "anthropic" | "gemini" | "custom_openai";
 
 export interface LLMSettings {
+  source_id?:string;
+  accepts_image?:boolean;
   has_api_key: boolean;
   provider: LLMProvider;
   base_url: string;
@@ -112,6 +114,7 @@ export interface LocalTaskStatus {
 }
 
 export interface CitationSource {
+  revision_id?: string;
   ref_id: string;
   material_id: string;
   filename: string;
@@ -134,6 +137,8 @@ export type ChatBadge =
   | "web_search_unavailable";
 
 export interface ChatResponse {
+  retrieval?: "lexical"|"vector";
+  web_status?: string;
   answer_md: string;
   badge: ChatBadge;
   top_score: number;

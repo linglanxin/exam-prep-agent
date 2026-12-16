@@ -698,27 +698,40 @@ class LocalStore:
         query_embedding: list[float] | None,
         top_k: int = 6,
         chapter_id: str | None = None,
+        materials: list[dict] | None = None,
+        page: int | None = None,
     ) -> list[dict[str, Any]]:
         """Hybrid subject-scoped retrieval combining sqlite-vec cosine similarity and FTS5/lexical match."""
         scores: dict[str, float] = {}
         records: dict[str, dict[str, Any]] = {}
 
+        where = "kc.subject_id = ? AND m.subject_id = ?"
+        params = [subject_id, subject_id]
+        if chapter_id:
+            where += " AND kc.chapter_id = ?"
+            params.append(chapter_id)
+        if materials is not None:
+            where += " AND (" + " OR ".join("(kc.material_id=? AND m.revision_id=?)" for _ in materials) + ")"
+            for item in materials:
+                params.extend((item["material_id"], item["revision_id"]))
+        if page is not None:
+            where += " AND kc.preview_page_no=?"
+            params.append(page)
+
         with self._lock:
             if query_embedding is not None:
                 vec_rows = self._conn.execute(
-                    """
-                    SELECT kc.chunk_id, kc.material_id, kc.chapter_id, kc.preview_page_no, kc.content, m.filename, v.distance
+                    f"""
+                    SELECT kc.chunk_id, kc.material_id, kc.chapter_id, kc.preview_page_no, kc.content, m.filename, m.revision_id, vec_distance_cosine(v.embedding, ?) AS distance
                     FROM knowledge_chunks_vec v
                     JOIN knowledge_chunks kc ON kc.rowid = v.chunk_rowid
                     JOIN active_materials m ON m.material_id = kc.material_id
-                    WHERE v.embedding MATCH ? AND k = ? AND kc.subject_id = ?
-                    ORDER BY v.distance ASC
+                    WHERE {where}
+                    ORDER BY distance ASC LIMIT ?
                     """,
-                    (serialize_f32(query_embedding), max(top_k * 3, 18), subject_id),
+                    (serialize_f32(query_embedding), *params, top_k),
                 ).fetchall()
                 for r in vec_rows:
-                    if chapter_id and r["chapter_id"] and r["chapter_id"] != chapter_id:
-                        continue
                     cid = r["chunk_id"]
                     cosine_sim = max(0.0, min(1.0, 1.0 - float(r["distance"])))
                     scores[cid] = max(scores.get(cid, 0.0), cosine_sim * 0.75)
@@ -729,19 +742,17 @@ class LocalStore:
                 safe_query = " OR ".join(f'"{t.replace(chr(34), "")}"' for t in terms[:8])
                 try:
                     fts_rows = self._conn.execute(
-                        """
-                        SELECT kc.chunk_id, kc.material_id, kc.chapter_id, kc.preview_page_no, kc.content, m.filename
+                        f"""
+                        SELECT kc.chunk_id, kc.material_id, kc.chapter_id, kc.preview_page_no, kc.content, m.filename, m.revision_id
                         FROM knowledge_chunks_fts f
                         JOIN knowledge_chunks kc ON kc.chunk_id = f.chunk_id
                         JOIN active_materials m ON m.material_id = kc.material_id
-                        WHERE knowledge_chunks_fts MATCH ? AND kc.subject_id = ?
+                        WHERE knowledge_chunks_fts MATCH ? AND {where}
                         LIMIT ?
                         """,
-                        (safe_query, subject_id, top_k * 2),
+                        (safe_query, *params, top_k * 2),
                     ).fetchall()
                     for r in fts_rows:
-                        if chapter_id and r["chapter_id"] and r["chapter_id"] != chapter_id:
-                            continue
                         cid = r["chunk_id"]
                         scores[cid] = min(1.0, scores.get(cid, 0.0) + 0.25)
                         records.setdefault(cid, dict(r))
@@ -751,21 +762,30 @@ class LocalStore:
             # Substring fallback for CJK phrases without spaces when FTS tokenization misses.
             if query_text.strip():
                 like_rows = self._conn.execute(
-                    """
-                    SELECT kc.chunk_id, kc.material_id, kc.chapter_id, kc.preview_page_no, kc.content, m.filename
+                    f"""
+                    SELECT kc.chunk_id, kc.material_id, kc.chapter_id, kc.preview_page_no, kc.content, m.filename, m.revision_id
                     FROM knowledge_chunks kc
                     JOIN active_materials m ON m.material_id = kc.material_id
-                    WHERE kc.subject_id = ? AND kc.content LIKE ?
+                    WHERE {where} AND instr(lower(kc.content), lower(?)) > 0
                     LIMIT ?
                     """,
-                    (subject_id, f"%{query_text.strip()}%", top_k),
+                    (*params, query_text.strip(), top_k),
                 ).fetchall()
                 for r in like_rows:
-                    if chapter_id and r["chapter_id"] and r["chapter_id"] != chapter_id:
-                        continue
                     cid = r["chunk_id"]
                     scores[cid] = min(1.0, scores.get(cid, 0.0) + 0.30)
                     records.setdefault(cid, dict(r))
+
+            # Include page context even when lexical ranking misses, without increasing confidence.
+            if page is not None:
+                for row in self._conn.execute(f"""
+                    SELECT kc.chunk_id,kc.material_id,kc.chapter_id,kc.preview_page_no,kc.content,
+                           m.filename,m.revision_id
+                    FROM knowledge_chunks kc JOIN active_materials m USING(material_id)
+                    WHERE {where} ORDER BY kc.rowid LIMIT ?
+                """, (*params, top_k)):
+                    records.setdefault(row["chunk_id"], dict(row))
+                    scores.setdefault(row["chunk_id"], 0.0)
 
         ranked = sorted(scores.items(), key=lambda kv: kv[1], reverse=True)[:top_k]
         results: list[dict[str, Any]] = []

@@ -5,7 +5,8 @@ from typing import Any
 from typing import Literal
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, Request, UploadFile
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
+from app.services.tutor_stream import stream_events
 from pydantic import BaseModel, Field
 
 from app.db import library
@@ -68,17 +69,38 @@ class LocalSearchPayload(BaseModel):
     top_k: int = 6
 
 
-class TutorChatPayload(BaseModel):
-    mode: str = "concept"
-    query: str
-    image_base64: str | None = None
-    chapter_id: str | None = None
+class MaterialVersion(BaseModel):
+    material_id: str
+    revision_id: str
+
+
+class PriorTurn(BaseModel):
+    question: str = Field(max_length=500)
+    answer: str = Field(max_length=900)
 
 
 class PromptPackPayload(BaseModel):
+    local_only: bool = False
     mode: str = "concept"
-    query: str
+    query: str = Field(max_length=12000)
     chapter_id: str | None = None
+    materials: list[MaterialVersion] | None = Field(None, max_length=50)
+    page: int | None = Field(None, ge=1)
+    selection: str | None = Field(None, max_length=4000)
+    history: list[PriorTurn] = Field(default_factory=list, max_length=6)
+
+
+class TutorChatPayload(PromptPackPayload):
+    image_base64: str | None = None
+    allow_web: bool = False
+
+
+class StreamPayload(TutorChatPayload):
+    source_id: str
+    request_id: str = Field(min_length=1, max_length=100)
+    session_id: str = Field(min_length=1, max_length=100)
+    provider: str
+    model: str
 
 
 class QuestionSubmitPayload(BaseModel):
@@ -441,8 +463,12 @@ def search_subject_chunks(subject_id: str, payload: LocalSearchPayload, request:
         raise AppError(404, "NOT_FOUND", "学科不存在")
     q_vec = None
     emb_client = request.app.state.embedding_client
-    if emb_client._embed_fn is not None or request.app.state.settings.cloud_auth_token:
-        q_vec = emb_client.embed_texts([payload.query])[0]
+    token = request.headers.get("X-Cloud-Token")
+    if emb_client._embed_fn is not None or token or request.app.state.settings.cloud_auth_token:
+        try:
+            q_vec = emb_client.embed_texts([payload.query], cloud_auth_token=token)[0]
+        except (AppError, TimeoutError, ValueError, IndexError, OSError, KeyError, TypeError):
+            pass
     hits = store.search_chunks_hybrid(subject_id, payload.query, q_vec, top_k=payload.top_k)
     return {"hits": hits}
 
@@ -450,21 +476,21 @@ def search_subject_chunks(subject_id: str, payload: LocalSearchPayload, request:
 @router.post("/subjects/{subject_id}/chat")
 def tutor_chat(subject_id: str, payload: TutorChatPayload, request: Request) -> dict[str, Any]:
     return request.app.state.tutor_agent.chat(
-        subject_id,
-        mode=payload.mode,
-        query=payload.query,
-        image_base64=payload.image_base64,
-        chapter_id=payload.chapter_id,
+        subject_id, **payload.model_dump(), cloud_token=request.headers.get("X-Cloud-Token")
     )
+
+
+@router.post("/subjects/{subject_id}/chat/stream")
+def stream_chat(subject_id: str, payload: StreamPayload, request: Request):
+    events = stream_events(request.app.state.tutor_agent, subject_id, payload.model_dump(),
+                           request.headers.get("X-Cloud-Token"))
+    return StreamingResponse(events, media_type="application/x-ndjson", headers={"Cache-Control": "no-store"})
 
 
 @router.post("/subjects/{subject_id}/prompt-pack")
 def tutor_prompt_pack(subject_id: str, payload: PromptPackPayload, request: Request) -> dict[str, Any]:
     return request.app.state.tutor_agent.build_prompt_pack(
-        subject_id,
-        mode=payload.mode,
-        query=payload.query,
-        chapter_id=payload.chapter_id,
+        subject_id, **payload.model_dump(), cloud_token=request.headers.get("X-Cloud-Token")
     )
 
 

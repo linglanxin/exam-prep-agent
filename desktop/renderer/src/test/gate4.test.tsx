@@ -80,7 +80,7 @@ describe("Verification Gate 4 — Desktop Frontend Automated Suite", () => {
       base_url: "https://api.deepseek.com",
       fast_model: "deepseek-flash",
       reasoning_model: "deepseek-v4-pro",
-      supports_web_search: true,
+      supports_web_search: false,
       api_key_masked: "sk-****1234",
     };
 
@@ -96,7 +96,7 @@ describe("Verification Gate 4 — Desktop Frontend Automated Suite", () => {
         return jsonResponse({
           materials: [
             {
-              material_id: "mat_sort",
+              material_id: "mat_sort", revision_id:"rev1",
               subject_id: "sub_ds",
               chapter_id: null,
               filename: "第05章_内部排序.pptx",
@@ -115,8 +115,9 @@ describe("Verification Gate 4 — Desktop Frontend Automated Suite", () => {
           headers: { "Content-Type": "application/pdf" },
         });
       }
-      if (url.endsWith("/local/subjects/sub_ds/chat")) {
-        return jsonResponse({
+      if (url.endsWith("/local/subjects/sub_ds/chat/stream")) {
+        const {request_id,session_id}=JSON.parse(String(init?.body));
+        const data={
           answer_md: "快速排序的平均时间复杂度为 $O(n \\log n)$ [S1]。",
           badge: "local_slides",
           top_score: 0.88,
@@ -132,7 +133,9 @@ describe("Verification Gate 4 — Desktop Frontend Automated Suite", () => {
             },
           ],
           web_sources: [],
-        });
+        };
+        return new Response([{type:"result",data},{type:"done"}].map(e=>JSON.stringify({...e,request_id,session_id})+"\n").join(""));
+
       }
       return jsonResponse({}, 404);
     });
@@ -149,10 +152,38 @@ describe("Verification Gate 4 — Desktop Frontend Automated Suite", () => {
     fireEvent.click(screen.getByTestId("chat-send-btn"));
 
     const citationBtn = await screen.findByTestId("citation-S1");
+    fireEvent.change(textarea, {target:{value:"那第二个呢？"}});
+    fireEvent.keyDown(textarea,{key:"Enter"});
+    await waitFor(()=>expect(screen.getAllByTestId("citation-S1")).toHaveLength(2));
+    const calls=fetchMock.mock.calls.filter(([url])=>String(url).endsWith("/chat/stream"));
+    const last=JSON.parse(String(calls[1][1]?.body));
+    expect(last.history[0].question).toBe("快速排序复杂度？");
+    expect(last.page).toBe(1);
+    expect(last.materials).toEqual([{material_id:"mat_sort",revision_id:"rev1"}]);
     expect(citationBtn).toHaveTextContent("[S1] P14");
-    fireEvent.click(citationBtn);
+    fireEvent.click(screen.getAllByTestId("citation-S1")[0]);
+    const strips=screen.getAllByTestId("source-strip-S1");
+    expect(strips[0].className).toContain("border-clay-400");
+    expect(strips[1].className).not.toContain("border-clay-400");
 
     await waitFor(() => expect(screen.getByTestId("pdf-current-page")).toHaveTextContent("14"));
+  });
+
+  it("never sends on Enter without a key and can still pack the question",async()=>{
+    const fetchMock=vi.fn(async(input:RequestInfo|URL)=>{
+      const url=String(input);
+      return jsonResponse(url.endsWith("/prompt-pack")?{prompt_text:"仅复制",sources:[]}:{materials:[],chapters:[]});
+    });
+    vi.stubGlobal("fetch",fetchMock);
+    render(<Workspace subject={{subject_id:"sub",name:"课",isbn:null,book_title:null}}
+      offlineMode={false} llmSettings={null}/>);
+    const text=screen.getByPlaceholderText(/输入概念或题目/);
+    fireEvent.change(text,{target:{value:"题目"}});
+    fireEvent.keyDown(text,{key:"Enter"});
+    expect(screen.getByTestId("chat-send-btn")).toBeDisabled();
+    fireEvent.click(screen.getByTestId("prompt-pack-btn"));
+    await screen.findByText("仅复制");
+    expect(fetchMock.mock.calls.some(([url])=>String(url).includes("/chat"))).toBe(false);
   });
 
   it("3. Network outage auto-enters 7-day offline read-only mode with local PDF and cached quiz review", async () => {

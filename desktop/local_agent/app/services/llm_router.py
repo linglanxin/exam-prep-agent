@@ -1,4 +1,5 @@
 import base64
+import hashlib
 import json
 import re
 from dataclasses import dataclass
@@ -90,7 +91,7 @@ class LLMRouter:
         return bool(self.load_runtime_config().api_key)
 
     def supports_web_search(self) -> bool:
-        return bool(self.load_runtime_config().supports_web_search)
+        return self._web_search_fn is not None and self.load_runtime_config().supports_web_search
 
     def load_runtime_config(self) -> LLMRuntimeConfig:
         raw = self.store.get_config(self.CONFIG_KEY)
@@ -118,15 +119,26 @@ class LLMRouter:
             supports_web_search=bool(data.get("supports_web_search", defaults["supports_web_search"])),
         )
 
+    @staticmethod
+    def source_id(cfg):
+        return hashlib.sha256(f"{cfg.provider}\n{cfg.base_url}\n{cfg.reasoning_model}".encode()).hexdigest()
+
+    @staticmethod
+    def accepts_image(cfg):
+        return (cfg.provider == "openai" and cfg.base_url.rstrip("/") == PROVIDER_DEFAULTS["openai"]["base_url"]
+                and cfg.reasoning_model in {"gpt-4.1", "gpt-4o"})
+
     def get_public_settings(self) -> dict[str, Any]:
         cfg = self.load_runtime_config()
         return {
             "has_api_key": bool(cfg.api_key),
+            "source_id": self.source_id(cfg),
+            "accepts_image": self.accepts_image(cfg),
             "provider": cfg.provider,
             "base_url": cfg.base_url,
             "fast_model": cfg.fast_model,
             "reasoning_model": cfg.reasoning_model,
-            "supports_web_search": cfg.supports_web_search,
+            "supports_web_search": self.supports_web_search(),
             "api_key_masked": mask_api_key(cfg.api_key),
         }
 
@@ -141,11 +153,16 @@ class LLMRouter:
         api_key = raw_key.strip() if isinstance(raw_key, str) and raw_key.strip() else existing.api_key
 
         base_url = (payload.get("base_url") or defaults["base_url"]).strip()
+        if not raw_key or not str(raw_key).strip():
+            if (provider, base_url) != (existing.provider, existing.base_url):
+                api_key = ""
         if provider == "custom_openai" and not base_url:
             raise AppError(400, "INVALID_REQUEST", "custom_openai 必须填写 base_url")
 
         fast_model = (payload.get("fast_model") or defaults["fast_model"]).strip()
         reasoning_model = (payload.get("reasoning_model") or defaults["reasoning_model"]).strip()
+        if provider == "deepseek" and not {fast_model, reasoning_model} <= {"deepseek-flash", "deepseek-v4-pro"}:
+            raise AppError(400, "INVALID_REQUEST", "请使用受支持的 DeepSeek 模型")
         raw_web = payload.get("supports_web_search")
         supports_web = bool(defaults["supports_web_search"] if raw_web is None else raw_web)
 
@@ -176,10 +193,13 @@ class LLMRouter:
             "saved": True,
             "connected": connected,
             "has_api_key": bool(runtime.api_key),
+            "base_url": runtime.base_url,
+            "source_id": self.source_id(runtime),
+            "accepts_image": self.accepts_image(runtime),
             "provider": runtime.provider,
             "fast_model": runtime.fast_model,
             "reasoning_model": runtime.reasoning_model,
-            "supports_web_search": runtime.supports_web_search,
+            "supports_web_search": self.supports_web_search(),
             "api_key_masked": mask_api_key(runtime.api_key),
         }
 
@@ -234,6 +254,49 @@ class LLMRouter:
         if cfg.provider in ("deepseek", "openai", "custom_openai"):
             return self._call_openai_compat(cfg, cfg.fast_model, system_prompt, user_prompt, images, temperature=0.1)
         return ""
+
+    def stream_reasoning(self, cfg, system_prompt, user_prompt, images, emit, cancelled):
+        if cancelled.is_set():
+            raise InterruptedError()
+        if self._reasoning_fn or self._completion_fn or cfg.provider not in ("deepseek", "openai", "custom_openai"):
+            answer = self.complete_reasoning(system_prompt, user_prompt, images)
+            emit(answer)
+            return answer
+        if not cfg.api_key:
+            raise AppError(400, "NO_API_KEY_CONFIGURED", "请先配置 API Key 或使用复制提示词")
+        payload = {"model": cfg.reasoning_model, "stream": True, "messages": [
+            {"role": "system", "content": system_prompt}, {"role": "user", "content": user_prompt}]}
+        parts = []
+        if images:
+            data = base64.b64encode(images[0]).decode("ascii")
+            payload["messages"][1]["content"] = [
+                {"type": "text", "text": user_prompt},
+                {"type": "image_url", "image_url": {"url": "data:image/png;base64," + data}},
+            ]
+        with httpx.stream("POST", cfg.base_url.rstrip("/") + "/chat/completions",
+                          headers={"Authorization": f"Bearer {cfg.api_key}"}, json=payload, timeout=60.0) as resp:
+            resp.raise_for_status()
+            for line in resp.iter_lines():
+                if cancelled.is_set():
+                    raise InterruptedError()
+                if not line.startswith("data:"):
+                    continue
+                value = line[5:].strip()
+                if value == "[DONE]":
+                    if parts:
+                        return "".join(parts)
+                    break
+                data = json.loads(value)
+                if data.get("error"):
+                    break
+                for choice in data.get("choices", [])[:1]:
+                    if choice.get("finish_reason") in ("length", "content_filter"):
+                        raise AppError(502, "UPSTREAM_ERROR", "回答被截断，未完成")
+                    text = choice.get("delta", {}).get("content")
+                    if text:
+                        parts.append(text)
+                        emit(text)
+        raise AppError(502, "UPSTREAM_ERROR", "回答流异常结束，未完成")
 
     def complete_reasoning(
         self,
@@ -296,43 +359,7 @@ class LLMRouter:
             return []
         if self._web_search_fn is not None:
             return self._web_search_fn(cfg, query)
-        if not cfg.api_key:
-            return []
-
-        if cfg.provider == "deepseek":
-            try:
-                with httpx.Client(timeout=30.0) as client:
-                    resp = client.post(
-                        f"{cfg.base_url.rstrip('/')}/chat/completions",
-                        headers={"Authorization": f"Bearer {cfg.api_key}"},
-                        json={
-                            "model": cfg.fast_model,
-                            "messages": [
-                                {
-                                    "role": "system",
-                                    "content": '联网检索并返回 JSON 数组: [{"title":"...","url":"https://...","snippet":"..."}]',
-                                },
-                                {"role": "user", "content": query},
-                            ],
-                            "enable_search": True,
-                        },
-                    )
-                    resp.raise_for_status()
-                    text = resp.json()["choices"][0]["message"]["content"]
-                    match = re.search(r"\[.*\]", text, re.DOTALL)
-                    if match:
-                        parsed = json.loads(match.group(0))
-                        return [
-                            {
-                                "title": str(item.get("title", "")).strip(),
-                                "url": str(item.get("url", "")).strip(),
-                                "snippet": str(item.get("snippet", "")).strip(),
-                            }
-                            for item in parsed
-                            if item.get("url")
-                        ]
-            except Exception:
-                return []
+        # Generated URLs from completions are never evidence of a search.
         return []
 
     @staticmethod

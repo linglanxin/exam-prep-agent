@@ -145,7 +145,7 @@ async function cloudRequest<T>(path: string, init: RequestInit = {}): Promise<T>
   return parseJsonOrThrow<T>(resp);
 }
 
-async function localRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
+async function localResponse(path: string, init: RequestInit = {}) {
   const cfg = await getRuntimeConfig();
   const headers = new Headers(init.headers);
   headers.set("X-Local-Token", cfg.localApiToken);
@@ -155,8 +155,11 @@ async function localRequest<T>(path: string, init: RequestInit = {}): Promise<T>
   if (!(init.body instanceof FormData) && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
   }
-  const resp = await fetch(`${cfg.localAgentUrl}${path}`, { ...init, headers });
-  return parseJsonOrThrow<T>(resp);
+  return fetch(`${cfg.localAgentUrl}${path}`, { ...init, headers });
+}
+
+async function localRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
+  return parseJsonOrThrow<T>(await localResponse(path, init));
 }
 
 export async function fetchLocalBinary(path: string): Promise<ArrayBuffer> {
@@ -443,4 +446,39 @@ export async function openExternalUrl(url: string): Promise<void> {
     if (res?.ok) return;
   }
   window.open(url, "_blank", "noopener,noreferrer");
+}
+
+export async function streamChat(subject: string, payload: {request_id:string;session_id:string},
+  signal: AbortSignal, onDelta:(text:string)=>void): Promise<ChatResponse> {
+  const response = await localResponse(`/local/subjects/${subject}/chat/stream`, {
+    method:"POST", body:JSON.stringify(payload), signal
+  });
+  if (!response.ok) return parseJsonOrThrow<ChatResponse>(response);
+  if (!response.body) throw new Error("回答流为空");
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let result:ChatResponse|undefined;
+  try {
+    while (!signal.aborted) {
+      const {value,done}=await reader.read();
+      if (done) break;
+      buffer+=decoder.decode(value,{stream:true});
+      const lines=buffer.split("\n");
+      buffer=lines.pop()!;
+      for (const line of lines) {
+        if (!line.trim()) continue;
+        const event=JSON.parse(line);
+        if (event.request_id!==payload.request_id || event.session_id!==payload.session_id)
+          throw new Error("回答标识不匹配");
+        if (event.type==="error") throw new Error(event.message);
+        if (event.type==="delta" && !signal.aborted) onDelta(event.text);
+        if (event.type==="result") result=event.data;
+        if (event.type==="done" && result) return result;
+      }
+    }
+    throw new Error("回答中断");
+  } finally {
+    await reader.cancel().catch(()=>{});
+  }
 }

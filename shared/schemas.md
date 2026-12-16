@@ -115,8 +115,8 @@ Used by `POST /local/subjects/{id}/chat`:
   - `"local_slides"` — Answered from local course materials (`concept` with `top_score >= 0.45`, or `solve_problem` Step 1 hit).
   - `"web_verified_supplement"` — `concept` mode with `top_score < 0.45` and web search verified. `warning_banner` MUST equal:
     `"[⚠ 本校已导入资料未涵盖 · 以下基于联网核实补充，考试口径请以老师为准]"`
-  - `"web_search_unavailable"` — `concept` mode with `top_score < 0.45` and current LLM provider does NOT support web search.
-  - `"web_search"` — `solve_problem` Step 2 hit via silent web search.
+  - `"web_search_unavailable"` — `concept` mode with `top_score < 0.45` and search unavailable, declined, failed or empty.
+  - `"web_search"` — `solve_problem` Step 2 hit via authorized web search.
   - `"model_derived"` — `solve_problem` Step 3 derivation under local course theorems & symbols.
 - `web_sources` item shape:
   ```json
@@ -308,7 +308,7 @@ All endpoints below require `X-Local-Token`.
       "base_url": "https://api.deepseek.com",
       "fast_model": "deepseek-flash",
       "reasoning_model": "deepseek-v4-pro",
-      "supports_web_search": true,
+      "supports_web_search": false,
       "api_key_masked": null
     }
     ```
@@ -323,7 +323,7 @@ All endpoints below require `X-Local-Token`.
       "base_url": null,
       "fast_model": "deepseek-flash",
       "reasoning_model": "deepseek-v4-pro",
-      "supports_web_search": true,
+      "supports_web_search": false,
       "test_connection": true
     }
     ```
@@ -336,7 +336,7 @@ All endpoints below require `X-Local-Token`.
       "provider": "deepseek",
       "fast_model": "deepseek-flash",
       "reasoning_model": "deepseek-v4-pro",
-      "supports_web_search": true,
+      "supports_web_search": false,
       "api_key_masked": "sk-****1234"
     }
     ```
@@ -468,6 +468,15 @@ All endpoints below use the same local token and Origin checks. reader is the de
 - PUT /local/subjects/{id}/notes/{mid}/index receives {expected_revision,links,headings} for imported or editable Markdown. Only the derived index changes. Returns {saved:true}. Link offsets use UTF-16 code units from the start of the Markdown source.
 
 ### 5.4 AI Tutor Chat & Mode B Prompt Pack
+
+P4 additions (compatible with synchronous calls)
+
+- GET and PUT /local/settings/llm return source_id (provider, endpoint and model fingerprint), accepts_image and effective supports_web_search. Changing provider or endpoint does not reuse the old credential. Only send a PNG up to 5 MiB when accepts_image is true. Other attachments fail with 400 INVALID_REQUEST. local_only=true on prompt-pack skips query embedding.
+
+- chat and prompt-pack accept optional materials (up to 50 entries with material_id and revision_id), page (one material), selection (up to 4000 characters on that page), and history (up to 6 prior question/answer pairs). Omit materials for course or chapter scope. Empty, foreign, trashed and stale selections fail with 400 INVALID_REQUEST. Both return retrieval (vector or lexical), scoped sources with optional revision_id, and keep UI snippets separate from model evidence.
+- chat accepts allow_web, default false. web_status distinguishes unsupported, declined, failed, empty and verified. Only a configured search adapter returning valid evidence can verify. Legacy badge web_search_unavailable covers all unsuccessful concept checks. Legacy synchronous clients retain the warning prefix. A setting alone cannot enable a search adapter.
+- POST /local/subjects/{id}/chat/stream uses the same authenticated request plus request_id, session_id, provider, model and source_id. NDJSON records contain request_id, session_id and type. Sequence start, retrieval, delta (text, zero or more), result (data matching chat), done. Terminal error carries error_code and message. Disconnect cancels consumption. No implicit retry. Session records are managed by the local renderer per reader, course and provider. No image persistence.
+
 
 - `POST /local/subjects/{id}/chat`
   - Request:

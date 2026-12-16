@@ -1,3 +1,5 @@
+import {historyFor, TutorControls, useTutorControls, type ReadingScope, type Message} from "@/components/TutorControls";
+import {streamChat} from "@/lib/api";
 import {
   AlertTriangle,
   ArrowUp,
@@ -10,7 +12,6 @@ import {
   Folder,
   FolderOpen,
   Globe,
-  ImagePlus,
   Lightbulb,
   Link2,
   ShieldAlert,
@@ -19,7 +20,6 @@ import {
   Trash2,
   UploadCloud,
   WifiOff,
-  X,
 } from "lucide-react";
 import { ClipboardEvent, DragEvent, FormEvent, MouseEvent as ReactMouseEvent, useEffect, useMemo, useRef, useState } from "react";
 import { NoteDesk, useNotes } from "@/components/NoteDesk";
@@ -39,7 +39,6 @@ import { ApiClientError, api } from "@/lib/api";
 import type {
   ChapterItem,
   ChatBadge,
-  ChatResponse,
   CitationSource,
   LLMSettings,
   LocalTaskStatus,
@@ -55,17 +54,6 @@ interface WorkspaceProps {
   subject: SubjectItem;
   offlineMode: boolean;
   llmSettings: LLMSettings | null;
-}
-
-interface ChatMessage {
-  id: string;
-  role: "user" | "assistant";
-  content: string;
-  imageBase64?: string | null;
-  badge?: ChatBadge;
-  warningBanner?: string | null;
-  sources?: CitationSource[];
-  webSources?: { title: string; url: string; snippet: string }[];
 }
 
 interface BatchUploadProgress {
@@ -157,7 +145,7 @@ const BADGE_META: Record<
     icon: "model",
   },
   web_search_unavailable: {
-    label: "供应商不支持联网",
+    label: "未完成联网核实",
     style: "bg-sunken text-ink-600 border-line-strong",
     icon: "unavailable",
   },
@@ -245,8 +233,11 @@ export function Workspace({ subject, offlineMode, llmSettings, initialJump, onJu
   const [urlInput, setUrlInput] = useState("");
   const [chatMode, setChatMode] = useState<"concept" | "solve_problem">("concept");
   const [query, setQuery] = useState("");
-  const [pastedImageBase64, setPastedImageBase64] = useState<string | null>(null);
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const tutor=useTutorControls(scope+":sessions:"+(llmSettings?.source_id || llmSettings?.provider || "unknown"),
+    activeMaterial,previewPage,materials,selected);
+  const {setMessages}=tutor;
+  const messages=tutor.current.messages;
+  const [partial,setPartial]=useState("");
   const [sending, setSending] = useState(false);
   const [packPreview, setPackPreview] = useState<string | null>(null);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
@@ -287,7 +278,7 @@ export function Workspace({ subject, offlineMode, llmSettings, initialJump, onJu
 
   useEffect(() => {
     chatEndRef.current?.scrollIntoView?.({ behavior: "smooth", block: "end" });
-  }, [messages.length]);
+  }, [partial,messages.length,packPreview]);
 
   useEffect(() => {
     if (!activeMaterial || activeMaterial.status !== "ready") return;
@@ -690,90 +681,117 @@ export function Workspace({ subject, offlineMode, llmSettings, initialJump, onJu
     }
   }
 
-  function handleCitationJump(source: CitationSource) {
+  function handleCitationJump(source: CitationSource, messageId:string) {
     const found = materials.find((m) => m.material_id === source.material_id);
     if (!found) {
       setErrorBanner("引用资料已移除，请检查回收站。");
       return;
     }
+    if(source.revision_id && source.revision_id!==found.revision_id) {
+      setErrorBanner("引用版本已变化，请先恢复原版本。"); return;
+    }
     openAt(found, source.preview_page_no);
-    setActiveCitationRefId(source.ref_id);
+    setActiveCitationRefId(messageId+":"+source.ref_id);
     setCitationJumpKey((k) => k + 1);
   }
 
-  function handleImageFile(file: File) {
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === "string") {
-        setPastedImageBase64(reader.result);
-      }
-    };
-    reader.readAsDataURL(file);
+  const [attachment,setAttachment]=useState("");
+  const fileSequence=useRef(0);
+  const canOnlineChat = !offlineMode && !!llmSettings?.has_api_key;
+  const packSequence=useRef(0);
+  function resetConversation() {
+    packSequence.current++;
+    fileSequence.current++;setAttachment("");
+    setQuery(""); setPackPreview(null); setActiveCitationRefId(null); setErrorBanner(null);
   }
-
+  function attach(file:File) {
+    const seq=++fileSequence.current;
+    if(!canOnlineChat || !llmSettings?.accepts_image) {
+      setErrorBanner("此来源仅支持文字，请粘贴文字或使用原文选区。");return;
+    }
+    if(file.type!=="image/png" || file.size>5*1024*1024) {
+      setErrorBanner("请使用 5 MB 内的 PNG 截图。");return;
+    }
+    setErrorBanner(null);
+    const input=new FileReader();
+    input.onload=()=>{if(seq===fileSequence.current) setAttachment(String(input.result));};
+    input.readAsDataURL(file);
+  }
   function handlePaste(e: ClipboardEvent<HTMLTextAreaElement>) {
-    const item = Array.from(e.clipboardData.items).find((it) => it.type.startsWith("image/"));
-    if (item) {
-      const file = item.getAsFile();
-      if (file) {
-        handleImageFile(file);
-      }
+    const file=Array.from(e.clipboardData.items).find(it=>it.type.startsWith("image/"))?.getAsFile();
+    if(file) {
+      e.preventDefault();
+      attach(file);
     }
   }
-
-  async function handleSendChat(e: FormEvent) {
-    e.preventDefault();
-    if (!query.trim() || offlineMode || sending) return;
-    const text = query.trim();
-    const attachedImage = pastedImageBase64;
-    setSending(true);
-    setErrorBanner(null);
-    setMessages((prev) => [...prev, { id: `u_${Date.now()}`, role: "user", content: text, imageBase64: attachedImage }]);
-    setQuery("");
+  function buildRequest(text:string,reading:ReadingScope,mode:typeof chatMode) {
+    const {label,...context}=reading;
+    return {mode,query:text,...context,history:historyFor(messages,reading)};
+  }
+  function checkScope(reading:ReadingScope|null):reading is ReadingScope {
+    if(!reading) { setErrorBanner("请先选择有效的资料范围。");return false; }
+    if((reading.selection?.length||0)>4000) { setErrorBanner("选区超过 4000 字，请缩短或切换到当前页。");return false; }
+    return true;
+  }
+  async function send(text:string,reading:ReadingScope|null,mode:typeof chatMode,image?:string) {
+    if(!canOnlineChat || !llmSettings || !text || sending || tutor.controller.current || !checkScope(reading)) return;
+    const controller=new AbortController();
+    tutor.controller.current=controller;
+    const id=crypto.randomUUID();
+    const request=buildRequest(text,reading,mode);
+    const terms=mode==="concept"?[subject.book_title,subject.name,text].filter(Boolean).join(" "):
+      subject.name+" "+text+" 题解 site:csdn.net OR site:cnblogs.com";
+    const allow_web=llmSettings.supports_web_search && window.confirm("本地证据不足时，允许联网搜索以下内容吗？取消将禁用本轮联网。\n"+terms);
+    setSending(true);setErrorBanner(null);setPartial("");setPackPreview(null);
+    packSequence.current++;
+    setMessages(prev=>[...prev,{id:"u"+id,role:"user",content:text,reading,mode,hadImage:!!image},
+      {id,role:"assistant",content:"",status:"pending"}]);
+    let progress="";
+    const finish=(answer:Partial<Message>)=>setMessages(prev=>prev.map(m=>m.id===id?{...m,...answer}:m));
     try {
-      const res: ChatResponse = await api.chat(subject.subject_id, {
-        mode: chatMode,
-        query: text,
-        image_base64: attachedImage,
+      const payload={...request,session_id:tutor.current.id,request_id:id,allow_web,
+        source_id:llmSettings.source_id,image_base64:image,provider:llmSettings.provider,model:llmSettings.reasoning_model};
+      const res=await streamChat(subject.subject_id,payload,controller.signal,delta=>{
+        if(!controller.signal.aborted) {progress+=delta;setPartial(progress);}
       });
-      setPastedImageBase64(null);
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: `a_${Date.now()}`,
-          role: "assistant",
-          content: res.answer_md,
-          badge: res.badge,
-          warningBanner: res.warning_banner,
-          sources: res.sources,
-          webSources: res.web_sources,
-        },
-      ]);
-    } catch (err: unknown) {
-      setErrorBanner(err instanceof ApiClientError ? err.message : "提问失败");
+      if(controller.signal.aborted) throw new Error("已停止");
+      const content=res.warning_banner && res.answer_md.startsWith(res.warning_banner)?
+        res.answer_md.slice(res.warning_banner.length).trim():res.answer_md;
+      finish({content,status:"done",badge:res.badge,warningBanner:res.warning_banner,sources:res.sources,
+        webSources:res.web_sources,retrieval:res.retrieval});
+    } catch(err) {
+      const stopped=controller.signal.aborted;
+      finish({status:stopped?"stopped":"failed",content:progress});
+      if(!stopped) setErrorBanner(err instanceof Error?err.message:"提问失败");
     } finally {
-      setSending(false);
+      if(tutor.controller.current===controller) {
+        tutor.controller.current=null;setSending(false);setPartial("");
+      }
     }
   }
-
+  function handleSendChat(e:FormEvent) {
+    e.preventDefault();
+    if(!canOnlineChat || sending || tutor.controller.current || !query.trim() || !checkScope(tutor.reading)) return;
+    void send(query.trim(),tutor.reading,chatMode,attachment||undefined);
+    fileSequence.current++;setAttachment("");
+    setQuery("");
+  }
   async function handleCopyPromptPack() {
-    if (!query.trim()) {
-      setErrorBanner("请先在输入框填写你的问题，再一键生成打包提示词。");
-      return;
-    }
+    if(!query.trim()) {setErrorBanner("请先填写问题。");return;}
+    if(!checkScope(tutor.reading)) return;
+    const seq=++packSequence.current;
     setErrorBanner(null);
     try {
-      const res = await api.promptPack(subject.subject_id, { mode: chatMode, query: query.trim() });
+      const request={...buildRequest(query.trim(),tutor.reading,chatMode),local_only:offlineMode || !llmSettings?.has_api_key};
+      const res=await api.promptPack(subject.subject_id,request);
+      if(packSequence.current!==seq) return;
       setPackPreview(res.prompt_text);
-      if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(res.prompt_text);
-      }
-    } catch (err: unknown) {
-      setErrorBanner(err instanceof ApiClientError ? err.message : "生成打包提示词失败");
+      await navigator.clipboard?.writeText(res.prompt_text);
+    } catch(err) {
+      if(packSequence.current===seq) setErrorBanner(err instanceof ApiClientError?err.message:"生成或复制失败，请检查预览。");
     }
   }
 
-  const canOnlineChat = !offlineMode && (llmSettings?.has_api_key ?? true);
   const rightPct = roundPct(Math.max(15, 100 - paneWidths.leftPct - paneWidths.middlePct));
 
   function getMinPercentages() {
@@ -1290,7 +1308,11 @@ export function Workspace({ subject, offlineMode, llmSettings, initialJump, onJu
           {side && <button onClick={() => setSideId("")}>关闭分屏</button>}
         </div>}
         <div className="flex min-h-0 flex-1 overflow-auto">
-        <div className={side ? "min-w-[300px] flex-1" : "min-w-0 flex-1"}>
+        <div onMouseUp={e=>{
+          const sel=window.getSelection();
+          if(sel && !sel.isCollapsed && sel.anchorNode && sel.focusNode && e.currentTarget.contains(sel.anchorNode) &&
+            e.currentTarget.contains(sel.focusNode)) tutor.setQuote(sel.toString().trim());
+        }} className={side ? "min-w-[300px] flex-1" : "min-w-0 flex-1"}>
         {activeMaterial && isMarkdown(activeMaterial.filename) ? (
           <MarkdownPreviewPane
             index={notes.indexes.find(i=>i.material_id===activeMaterial.material_id && i.revision_id===activeMaterial.revision_id)}
@@ -1365,7 +1387,7 @@ export function Workspace({ subject, offlineMode, llmSettings, initialJump, onJu
             aria-pressed={notes.panel===name} onClick={()=>notes.setPanel(name)}>{name==="AI"?"AI 助教":name}</button>)}
         </nav>
         {notes.panel !== "AI" ? <NoteDesk notes={notes} active={activeMaterial} page={previewPage} /> : <>
-        <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-line bg-paper px-4">
+        <div className="flex shrink-0 flex-col gap-2 border-b border-line bg-paper px-3 py-2">
           <div className="seg">
             <button
               type="button"
@@ -1389,21 +1411,10 @@ export function Workspace({ subject, offlineMode, llmSettings, initialJump, onJu
             </button>
           </div>
           <div className="flex min-w-0 items-center gap-2">
-            <span className="truncate text-2xs text-ink-500">
-              {chatMode === "concept" ? "优先检索课程资料" : "结合资料逐步解题"}
-            </span>
-            {messages.length > 0 && (
-              <button
-                type="button"
-                onClick={() => {
-                  setMessages([]);
-                  setActiveCitationRefId(null);
-                }}
-                className="btn-ghost btn-sm !h-7 !px-2 !text-2xs"
-              >
-                清空
-              </button>
-            )}
+            <div className="w-full min-w-0">
+              <TutorControls t={tutor} busy={sending} reset={resetConversation}
+                model={llmSettings?.has_api_key ? llmSettings.provider+" · "+llmSettings.reasoning_model : "模式 B · 无 Key"} />
+            </div>
           </div>
         </div>
 
@@ -1413,7 +1424,7 @@ export function Workspace({ subject, offlineMode, llmSettings, initialJump, onJu
               <Sparkles className="mb-4 h-6 w-6 text-clay-500" />
               <h2 className="text-[22px] font-bold">{chatMode === "concept" ? "想弄懂哪个知识点？" : "哪一步卡住了？"}</h2>
               <p className="mt-2 text-[13px] leading-6 text-ink-500">
-                {llmSettings?.has_api_key ? "输入问题或粘贴截图。点击回答中的引用标记，可直接查看原文。"
+                {llmSettings?.has_api_key ? "默认使用选区或当前页。点击回答中的引用可返回原文。"
                   : "输入问题后，复制带有课程资料的提示词，粘贴到你常用的 AI 对话中。"}
               </p>
               <div className="mt-5 divide-y divide-line border-y border-line">
@@ -1431,19 +1442,14 @@ export function Workspace({ subject, offlineMode, llmSettings, initialJump, onJu
             </div>
           )}
 
-          {messages.map((msg) =>
-            msg.role === "user" ? (
+          {messages.map((msg,index) =>
+            msg.status==="pending"? null : msg.role === "user" ? (
               <div
                 key={msg.id}
                 className="ml-auto max-w-[85%] rounded-lg rounded-br-sm border border-clay-200/80 bg-clay-50 px-3.5 py-2.5 text-[14px] leading-relaxed text-ink-900 shadow-card"
               >
-                {msg.imageBase64 && (
-                  <img
-                    src={msg.imageBase64}
-                    alt="已附加题目截图"
-                    className="mb-2 max-h-40 rounded-md border border-line object-contain"
-                  />
-                )}
+                <p className="truncate text-xs text-ink-500" title={msg.reading?.selection||msg.reading?.label}>{msg.reading?.label}</p>
+                {msg.hadImage && <p className="text-xs">本轮含截图，未保存图片</p>}
                 <p className="whitespace-pre-wrap">{msg.content}</p>
               </div>
             ) : (
@@ -1468,24 +1474,36 @@ export function Workspace({ subject, offlineMode, llmSettings, initialJump, onJu
                     </div>
                   )}
 
+                  {msg.status!=="done" && <p className="text-xs text-clay-700">{msg.status==="stopped"?"已停止":"回答失败"} · 未完成</p>}
+                  {msg.retrieval==="lexical" && <p className="text-xs text-ink-500">仅使用本地文字检索</p>}
                   <MarkdownMath
                     content={msg.content}
                     sources={msg.sources || []}
-                    activeRefId={activeCitationRefId}
-                    onCitationClick={handleCitationJump}
+                    activeRefId={activeCitationRefId?.startsWith(msg.id+":")?activeCitationRefId.split(":")[1]:null}
+                    onCitationClick={source=>handleCitationJump(source,msg.id)}
                   />
 
-                  {msg.sources && msg.sources.length > 0 && (
+                  <div className="flex gap-3 text-xs text-ink-500">
+                    {msg.content && <button onClick={()=>void navigator.clipboard.writeText(msg.content)}>复制</button>}
+                    <button onClick={()=>queryInput.current?.focus()}>追问</button>
+                    <button disabled={sending || !canOnlineChat} onClick={()=>{
+                      const prior=messages[index-1];
+                      if(prior?.hadImage) {setErrorBanner("请重新附加原截图后提问。");return;}
+                      if(prior?.reading && prior.mode && window.confirm("将按原范围重新发送，可能重复计费。继续吗？"))
+                        void send(prior.content,prior.reading,prior.mode);
+                    }}>重试</button>
+                  </div>
+                  {msg.sources?.some(s=>msg.content.includes("["+s.ref_id+"]")) && (
                     <div className="mt-3 flex flex-wrap gap-1.5 border-t border-line-soft pt-3">
-                      {msg.sources.map((src) => {
-                        const active = activeCitationRefId === src.ref_id;
+                      {msg.sources.filter(s=>msg.content.includes("["+s.ref_id+"]")).map((src) => {
+                        const active = activeCitationRefId === msg.id+":"+src.ref_id;
                         return (
                           <button
                             key={`${msg.id}-${src.ref_id}-${src.chunk_id}`}
                             type="button"
                             data-testid={`source-strip-${src.ref_id}`}
                             title={src.snippet || `${src.filename} 第 ${src.preview_page_no} 页`}
-                            onClick={() => handleCitationJump(src)}
+                            onClick={() => handleCitationJump(src,msg.id)}
                             className={`inline-flex h-7 items-center gap-1.5 rounded-full border pl-1 pr-2.5 text-xs transition ${
                               active
                                 ? "border-clay-400 bg-clay-50 text-clay-800 shadow-card"
@@ -1504,6 +1522,11 @@ export function Workspace({ subject, offlineMode, llmSettings, initialJump, onJu
                     </div>
                   )}
 
+                  {!!msg.sources?.some(s=>!msg.content.includes("["+s.ref_id+"]")) && <details className="text-xs text-ink-500">
+                    <summary>其他检索结果</summary>
+                    {msg.sources.filter(s=>!msg.content.includes("["+s.ref_id+"]")).map(s=><button key={s.ref_id}
+                      onClick={()=>handleCitationJump(s,msg.id)} className="block truncate">{s.filename} · p.{s.preview_page_no}</button>)}
+                  </details>}
                   {msg.webSources && msg.webSources.length > 0 && (
                     <div className="rounded-md border border-ochre-200/80 bg-ochre-50/50 px-3 py-2.5">
                       <p className="mb-1.5 text-[11px] font-semibold text-ochre-700">联网核实来源：</p>
@@ -1529,19 +1552,7 @@ export function Workspace({ subject, offlineMode, llmSettings, initialJump, onJu
             )
           )}
 
-          {sending && (
-            <div className="flex items-center gap-2.5">
-              <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-ink-900 text-paper">
-                <Sparkles className="h-3.5 w-3.5" />
-              </span>
-              <div className="flex items-center gap-1.5 py-1">
-                <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-clay-300" />
-                <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-clay-400 [animation-delay:150ms]" />
-                <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-clay-300 [animation-delay:300ms]" />
-                <span className="ml-1 text-xs text-ink-400">正在检索课件并整理回答...</span>
-              </div>
-            </div>
-          )}
+          {sending && <div className="whitespace-pre-wrap break-words text-sm">{partial||"正在检索资料，等待回答…"}</div>}
 
           {packPreview && (
             <div data-testid="prompt-pack-preview" className="card border-clay-200 bg-clay-50/50 p-3.5 text-xs">
@@ -1574,27 +1585,10 @@ export function Workspace({ subject, offlineMode, llmSettings, initialJump, onJu
           )}
 
           <div className="rounded-lg border border-line-strong bg-raised p-2.5 shadow-lift transition focus-within:border-clay-400 focus-within:shadow-focus">
-            {pastedImageBase64 && (
-              <div className="mb-2 flex items-center justify-between gap-2 rounded-md border border-line bg-canvas/70 px-2.5 py-1.5 text-xs text-ink-700">
-                <div className="flex items-center gap-2">
-                  <img
-                    src={pastedImageBase64}
-                    alt="待发送题目截图"
-                    className="h-11 w-11 rounded border border-line object-cover"
-                  />
-                  <span>已附加截图/题目照片</span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setPastedImageBase64(null)}
-                  className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-xs font-medium text-cinnabar-600 transition hover:bg-cinnabar-50"
-                >
-                  <X className="h-3.5 w-3.5" />
-                  移除
-                </button>
-              </div>
-            )}
-
+            {attachment && <div className="mb-1 flex items-center gap-2 text-xs">
+              <img className="max-h-24 max-w-full object-contain" src={attachment} alt="待发送截图"/>
+              <button type="button" onClick={()=>setAttachment("")}>移除</button>
+            </div>}
             <textarea
               ref={queryInput}
               rows={3}
@@ -1610,29 +1604,21 @@ export function Workspace({ subject, offlineMode, llmSettings, initialJump, onJu
               placeholder={
                 offlineMode
                   ? "离线模式下已暂停 AI 联网答疑，可继续查看本地课件与笔记"
-                  : "输入概念或题目（支持 Ctrl+V 直接粘贴截图）..."
+                  : "输入概念或题目，Shift+Enter 换行…"
               }
               className="w-full resize-none bg-transparent px-1 py-0.5 text-sm leading-6 text-ink-900 placeholder:text-ink-400 focus:outline-none"
             />
 
             <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-line-soft pt-2">
               <div className="flex flex-wrap items-center gap-1.5">
-                <label className="btn-ghost btn-sm !h-7 cursor-pointer !px-2 !text-xs">
-                  <ImagePlus className="h-3.5 w-3.5 text-ink-500" />
-                  添加截图
-                  <input
-                    type="file"
-                    accept="image/*"
-                    className="hidden"
-                    onChange={(e) => {
-                      const f = e.target.files?.[0];
-                      if (f) handleImageFile(f);
-                    }}
-                  />
-                </label>
+                {canOnlineChat && llmSettings?.accepts_image && <label className="cursor-pointer text-xs">
+                  截图<input className="hidden" type="file" accept="image/png"
+                    onChange={e=>{const file=e.target.files?.[0]; if(file) attach(file); e.target.value="";}} />
+                </label>}
+                {sending && <button type="button" className="text-xs text-cinnabar-600" onClick={()=>tutor.controller.current?.abort()}>停止</button>}
                 <button
                   type="button"
-                  data-testid="prompt-pack-btn"
+                  data-testid="prompt-pack-btn" disabled={!!attachment}
                   onClick={() => void handleCopyPromptPack()}
                   className={`inline-flex h-7 items-center gap-1 rounded border px-2.5 text-xs font-medium transition ${
                     llmSettings?.has_api_key === false
@@ -1647,7 +1633,7 @@ export function Workspace({ subject, offlineMode, llmSettings, initialJump, onJu
               <button
                 type="submit"
                 data-testid="chat-send-btn"
-                disabled={!canOnlineChat || sending || !query.trim()}
+                disabled={!canOnlineChat || sending || !query.trim() || !tutor.reading}
                 className="btn-primary btn-sm !h-8 !px-3.5 !text-xs"
               >
                 <ArrowUp className="h-3.5 w-3.5" />

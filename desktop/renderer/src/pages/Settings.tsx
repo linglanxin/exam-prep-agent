@@ -17,18 +17,16 @@ const PROVIDER_PRESETS: Record<
     baseUrl: string;
     fastModel: string;
     reasoningModel: string;
-    webSearch: boolean;
     recommended?: boolean;
   }
 > = {
   deepseek: {
     label: "DeepSeek（默认推荐）",
     shortName: "DeepSeek",
-    tagline: "支持联网核实",
+    tagline: "默认文字问答",
     baseUrl: "https://api.deepseek.com",
     fastModel: "deepseek-flash",
     reasoningModel: "deepseek-v4-pro",
-    webSearch: true,
     recommended: true,
   },
   openai: {
@@ -38,7 +36,6 @@ const PROVIDER_PRESETS: Record<
     baseUrl: "https://api.openai.com/v1",
     fastModel: "gpt-4o-mini",
     reasoningModel: "gpt-4o",
-    webSearch: false,
   },
   anthropic: {
     label: "Anthropic Claude",
@@ -47,16 +44,14 @@ const PROVIDER_PRESETS: Record<
     baseUrl: "https://api.anthropic.com",
     fastModel: "claude-3-5-haiku-latest",
     reasoningModel: "claude-3-7-sonnet-latest",
-    webSearch: false,
   },
   gemini: {
     label: "Google Gemini",
     shortName: "Gemini",
-    tagline: "支持联网搜索",
+    tagline: "文字问答",
     baseUrl: "https://generativelanguage.googleapis.com",
     fastModel: "gemini-2.5-flash",
     reasoningModel: "gemini-2.5-pro",
-    webSearch: true,
   },
   custom_openai: {
     label: "自定义 OpenAI 兼容中转站",
@@ -65,7 +60,6 @@ const PROVIDER_PRESETS: Record<
     baseUrl: "",
     fastModel: "",
     reasoningModel: "",
-    webSearch: false,
   },
 };
 
@@ -77,7 +71,7 @@ export function Settings({ offlineMode, onSettingsUpdated }: SettingsProps) {
   const [baseUrl, setBaseUrl] = useState(PROVIDER_PRESETS.deepseek.baseUrl);
   const [fastModel, setFastModel] = useState(PROVIDER_PRESETS.deepseek.fastModel);
   const [reasoningModel, setReasoningModel] = useState(PROVIDER_PRESETS.deepseek.reasoningModel);
-  const [supportsWebSearch, setSupportsWebSearch] = useState(true);
+  const [supportsWebSearch, setSupportsWebSearch] = useState(false);
   const [testConnection, setTestConnection] = useState(true);
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState<{ type: "ok" | "err"; text: string } | null>(null);
@@ -98,11 +92,12 @@ export function Settings({ offlineMode, onSettingsUpdated }: SettingsProps) {
 
   function handleProviderChange(next: LLMProvider) {
     setProvider(next);
+    setApiKey(""); setMaskedKey(null);
     const p = PROVIDER_PRESETS[next];
     setBaseUrl(p.baseUrl);
     setFastModel(p.fastModel);
     setReasoningModel(p.reasoningModel);
-    setSupportsWebSearch(p.webSearch);
+    setSupportsWebSearch(false);
   }
 
   async function handleSave(e: FormEvent) {
@@ -119,6 +114,7 @@ export function Settings({ offlineMode, onSettingsUpdated }: SettingsProps) {
         supports_web_search: supportsWebSearch,
         test_connection: !offlineMode && testConnection && Boolean(apiKey.trim()),
       });
+      setSupportsWebSearch(res.supports_web_search);
       setMaskedKey(res.api_key_masked);
       setApiKey("");
       onSettingsUpdated(res);
@@ -212,7 +208,7 @@ export function Settings({ offlineMode, onSettingsUpdated }: SettingsProps) {
           </div>
           <p className="hint flex items-center gap-1.5">
             <Lock className="h-3.5 w-3.5 shrink-0 text-ink-400" />
-            <span>密钥经 Fernet 加密仅存本机，绝不上传至云端服务器。</span>
+            <span>密钥在本机加密保存，仅用于所选 API。切换供应商或地址时请重新填写。</span>
           </p>
         </div>
 
@@ -265,12 +261,12 @@ export function Settings({ offlineMode, onSettingsUpdated }: SettingsProps) {
           <label className="flex cursor-pointer items-center gap-2">
             <input
               type="checkbox"
-              checked={supportsWebSearch}
+              disabled checked={supportsWebSearch}
               onChange={(e) => setSupportsWebSearch(e.target.checked)}
               className="h-4 w-4 rounded accent-clay-500"
             />
             <Globe className="h-3.5 w-3.5 text-ink-500" />
-            <span>当前供应商支持联网搜索核实</span>
+            <span>{supportsWebSearch ? "可授权联网核实" : "未接入可验证的搜索渠道"}</span>
           </label>
 
           <label className="flex cursor-pointer items-center gap-2">
