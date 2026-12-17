@@ -1,3 +1,4 @@
+import {installConnections} from "./connections";
 import { app, BrowserWindow, ipcMain, Menu, protocol, safeStorage, session, shell } from "electron";
 import { ChildProcess, spawn } from "node:child_process";
 import crypto from "node:crypto";
@@ -60,6 +61,7 @@ interface CachedSession {
 let sidecarProcess: ChildProcess | null = null;
 let sidecarLogFd: number | null = null;
 let mainWindow: BrowserWindow | null = null;
+let resetConnections=()=>{};
 
 function getSidecarLogPath(): string {
   return path.join(app.getPath("userData"), "local_agent.log");
@@ -370,7 +372,10 @@ function createMainWindow(): void {
     void mainWindow.loadFile(rendererIndex);
   }
 
+  mainWindow.webContents.on("did-start-navigation", (_e,_url,inPlace,main)=>{if(main&&!inPlace)resetConnections();});
+  mainWindow.webContents.on("render-process-gone",()=>resetConnections());
   mainWindow.on("closed", () => {
+    resetConnections();
     mainWindow = null;
   });
 }
@@ -419,6 +424,7 @@ ipcMain.handle("shell:open-external", async (_event, rawUrl: string) => {
 });
 
 ipcMain.handle("session:save", (_event, session: Omit<CachedSession, "cachedAt">) => {
+  resetConnections();
   saveSessionCache(session);
   return { ok: true };
 });
@@ -426,11 +432,16 @@ ipcMain.handle("session:save", (_event, session: Omit<CachedSession, "cachedAt">
 ipcMain.handle("session:load", () => loadSessionCache());
 
 ipcMain.handle("session:clear", () => {
+  resetConnections();
   clearSessionCache();
   return { ok: true };
 });
 
 void app.whenReady().then(async () => {
+  resetConnections=installConnections(()=>mainWindow,()=>{
+    const cached=loadSessionCache();
+    if(cached && Date.parse(cached.expiresAt)>Date.now()) return cached.user.user_id;
+  },LOCAL_AGENT_URL,LOCAL_API_TOKEN);
   registerPdfjsAssetProtocol();
   configureFileOriginCorsBridge();
   startLocalAgentSidecar();

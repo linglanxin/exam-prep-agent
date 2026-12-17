@@ -248,6 +248,7 @@ export interface BilibiliSearchResponse {
 declare global {
   interface Window {
     desktopBridge?: {
+      studyBridge?: (op:string,value?:unknown)=>Promise<unknown>;
       getRuntimeConfig: () => Promise<RuntimeConfig>;
       saveSession: (session: DesktopSession) => Promise<{ ok: boolean }>;
       loadCachedSession: () => Promise<DesktopSession | null>;

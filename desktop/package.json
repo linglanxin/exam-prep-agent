@@ -29,6 +29,7 @@
       "package.json"
     ],
     "extraResources": [
+      {"from": "local_agent/dist/study_mcp.exe", "to": "study_mcp.exe"},
       {
         "from": "local_agent/dist/local_agent",
         "to": "local_agent"

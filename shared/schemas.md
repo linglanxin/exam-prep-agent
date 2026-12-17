@@ -61,6 +61,7 @@ Every non-2xx response from both `cloud_helper` and `local_agent` MUST return JS
 | `403` | `INVITE_CODE_REQUIRED` | `cloud_helper` | `require_invite_code = true` and `invite_code` missing |
 | `403` | `INVALID_INVITE_CODE` | `cloud_helper` | Invite code does not exist, already used, or revoked |
 | `404` | `NOT_FOUND` | Both | Target user, subject, material, task, question, or figure index not found |
+| `403` | `MCP_SCOPE_DENIED` | `local_agent` | Invalid external read scope, revision or locator |
 | `409` | `NOTE_CONFLICT` | `local_agent` | Note revision changed since opening |
 | `409` | `EMAIL_ALREADY_EXISTS` | `cloud_helper` | Email already registered |
 | `413` | `FILE_TOO_LARGE` | Both | Upload exceeds `MAX_UPLOAD_MB` (`50MB`) or URL body exceeds `10MB` |
@@ -516,6 +517,14 @@ P4 additions (compatible with synchronous calls)
       ]
     }
     ```
+
+#### P5A local read grants
+
+POST /local/external/read requires X-Local-Token. Electron supplies subject_id, versions (1–30 material IDs mapped to revision IDs), optional position {material_id,revision_id,page}, tool and arguments. Only Electron can forward a paired pipe request. The external stdio process receives a non-secret connection ID, no token. Read only, no embedding, file paths, questions, writes or inference. Invalid grant or location returns 403 MCP_SCOPE_DENIED. Unknown tools return 422. No endpoint registers a grant via HTTP.
+
+- list_subjects, list_materials return authorized metadata. search_materials accepts query and optional material_id/subject_id and returns up to eight text fragments.
+- read_page and read_section require material_id and revision_id plus page or heading respectively, returning up to 4000 characters. get_current_page takes no arguments and needs a separately granted active position. list_backlinks requires material_id and revision_id, returning at most eight snippets with both endpoints authorized.
+- The renderer invokes studyBridge for owner, position, status, create, copy, approve, pause and revoke. Per-connection confirmation expires after 15 minutes or 100 reads. Account change, sign-out, screen lock, suspend, render process exit and app exit clear the in-memory grants.
 
 ### 5.5 Anti-Spoiler Quiz & Offline Review Loop
 

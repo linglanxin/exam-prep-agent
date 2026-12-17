@@ -64,6 +64,10 @@ export function App() {
     void bootSession();
   }, []);
 
+  useEffect(()=>{
+    void window.desktopBridge?.studyBridge?.("owner", offlineMode?null:session?.user.user_id);
+  },[session,offlineMode]);
+
   async function handleRetryOnline() {
     const online = await api.checkCloudOnline();
     setOfflineMode(!online);

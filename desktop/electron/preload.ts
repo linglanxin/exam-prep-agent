@@ -19,6 +19,7 @@ export interface DesktopSession {
 }
 
 contextBridge.exposeInMainWorld("desktopBridge", {
+  studyBridge: (op:string,value?:unknown)=>ipcRenderer.invoke("study:bridge",op,value),
   getRuntimeConfig: (): Promise<RuntimeConfig> => ipcRenderer.invoke("runtime:get-config"),
   saveSession: (session: DesktopSession): Promise<{ ok: boolean }> => ipcRenderer.invoke("session:save", session),
   loadCachedSession: (): Promise<DesktopSession | null> => ipcRenderer.invoke("session:load"),

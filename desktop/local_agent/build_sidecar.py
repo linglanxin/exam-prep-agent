@@ -98,6 +98,9 @@ def build() -> None:
     cmd.append("run_sidecar.py")
 
     run(cmd)
+    run([str(python_bin), "-m", "PyInstaller", "--noconfirm", "--console", "--onefile",
+         "--name", "study_mcp", "--workpath", str(BUILD_DIR / "mcp"),
+         "--distpath", str(ROOT / "dist"), "study_mcp.py"])
 
     exe_path = DIST_OUT / "local_agent.exe"
     if not exe_path.exists():

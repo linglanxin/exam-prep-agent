@@ -1,3 +1,4 @@
+import {ExternalConnections} from "@/components/ExternalConnections";
 import { AlertCircle, CheckCircle2, Eye, EyeOff, Globe, KeyRound, Lock, Save } from "lucide-react";
 import { FormEvent, useEffect, useState } from "react";
 import { ApiClientError, api } from "@/lib/api";
@@ -153,6 +154,7 @@ export function Settings({ offlineMode, onSettingsUpdated }: SettingsProps) {
         </span>
       </header>
 
+      <ExternalConnections offline={offlineMode} />
       {/* 5-Column Provider Selector Tiles */}
       <section aria-label="选择 API 供应商">
         <p className="label">选择 API 供应商</p>

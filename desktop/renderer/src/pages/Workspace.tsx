@@ -216,6 +216,14 @@ export function Workspace({ subject, offlineMode, llmSettings, initialJump, onJu
   const [chapters, setChapters] = useState<ChapterItem[]>(subject.chapters || []);
   const [activeMaterial, setActiveMaterial] = useState<MaterialItem | null>(null);
   const [previewPage, setPreviewPage] = useState<number>(1);
+  useEffect(()=>{
+    const call=window.desktopBridge?.studyBridge;
+    if(!call) return;
+    void call("position",activeMaterial?.revision_id && !offlineMode ? {
+      material_id:activeMaterial.material_id,revision_id:activeMaterial.revision_id,page:previewPage
+    }:null);
+    return ()=>{void call("position",null);};
+  },[activeMaterial,previewPage,offlineMode]);
   const [previewVersion, setPreviewVersion] = useState<number>(0);
   const [citationJumpKey, setCitationJumpKey] = useState<number>(0);
   const [activeCitationRefId, setActiveCitationRefId] = useState<string | null>(null);
