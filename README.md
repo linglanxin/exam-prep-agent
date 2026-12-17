@@ -1,4 +1,4 @@
-# 期末复习 AI 助教（Exam Prep Agent · V1.0.6）
+# 期末复习 AI 助教（Exam Prep Agent · V1.0.7）
 
 面向中国大陆大学生的本地优先期末复习桌面工作台，采用 **「Windows 桌面端 Agent（Electron + React 19 + 本地 Python FastAPI Sidecar + SQLite/`sqlite-vec`）」 + 「阿里云轻量辅助后端（Go 1.23 `cloud_helper`）」** 架构：
 
@@ -6,7 +6,15 @@
 - **云端辅助服务**：管理账号、邀请码和配额，提供 `BAAI/bge-m3`（1024 维）向量化代理及 LibreOffice 转 PDF 兜底。
 - **多供应商 BYOK + 模式 B 无 Key 可用**：支持 DeepSeek（`deepseek-flash` / `deepseek-v4-pro`）、OpenAI、Anthropic、Gemini 与自定义中转站；未配置任何 Key 时也可整理课件、本地检索并使用「一键复制打包提示词（模式 B）」。
 
-[下载 Windows x64 安装包](https://github.com/linglanxin/exam-prep-agent/releases/download/v1.0.6/ExamPrepAgent-Setup-1.0.6-x64.exe) · [更新记录](https://github.com/linglanxin/exam-prep-agent/releases/tag/v1.0.6)
+[下载 Windows x64 安装包](https://github.com/linglanxin/exam-prep-agent/releases/download/v1.0.7/ExamPrepAgent-Setup-1.0.7-x64.exe) · [更新记录](https://github.com/linglanxin/exam-prep-agent/releases/tag/v1.0.7)
+
+## 1.0.7 新功能与升级
+
+- 按文件夹、章节和标签整理资料，支持收藏、回收站、版本管理与跨课程查找。
+- PDF 支持目录、文字查找、高亮、批注与对照阅读。可将选区摘到 Markdown 笔记，通过双向链接返回原文。
+- 右栏问答可锁定资料范围、追问、停止和重试。概念题证据不足且无法联网核实时会明确提示。
+- 在「API 设置」中检测官方 Codex CLI，通过独立 ChatGPT 登录启用右栏文字问答。外部 MCP 连接单独授权，仅共享选定版本的资料。详见 [MCP 使用说明](docs/P5A只读连接验收.md) 和 [客户端接入范围](docs/P5B右栏来源与终端验收.md)。
+- 升级前退出旧版并保留数据目录副本。首次启动会为旧资料库创建本机升级快照，请预留足够空间。快照含私人资料，不要共享。[恢复步骤](docs/资料库升级验收.md)
 
 ## 导入课程资料
 
@@ -15,7 +23,7 @@
 3. 目录如 `数据结构/第2章 线性表/笔记/总结.md` 会挂到「第2章 线性表」并归为笔记。程序会复用同级已有章节，保留手动分配。平铺文件按文件名、标题和正文线索归类。无法判断章节时，可在资料列表中右键调整分类或挂载章节。
 4. 点击「选文件」可单独导入 UTF-8 编码的 `.md`、`.markdown`，也支持 ZIP 内的笔记。中栏可切换阅读和源码，支持表格、代码块和 LaTeX 公式。笔记作为一个连续页面参与检索，引用页码为 1。预览不会自动加载外链或本地图片。
 
-文件夹导入是一次性操作，不会监听后续变更。重复导入会新增资料副本。未配置模型 Key 时使用本地规则分类，向量服务不可用时仍保留全文索引。
+文件夹导入是一次性操作，不会监听后续变更。可在重复导入时跳过已有资料或保留副本。未配置模型 Key 时使用本地规则分类，向量服务不可用时仍保留全文索引。
 
 ---
 
@@ -76,4 +84,4 @@ npm install
 npm run dist:win
 ```
 
-生成的安装包位于 `desktop/release/ExamPrepAgent-Setup-1.0.6-x64.exe`。开发环境下默认指向本地 `http://127.0.0.1:18090`；如需指向自建云服务器，请在启动或打包前设置环境变量 `CLOUD_HELPER_URL=http://<YOUR_SERVER_IP>:18090`（前端开发模式可通过 `VITE_CLOUD_HELPER_URL` 指定）。
+生成的安装包位于 `desktop/release/ExamPrepAgent-Setup-1.0.7-x64.exe`。开发环境下默认指向本地 `http://127.0.0.1:18090`；如需指向自建云服务器，请在启动或打包前设置环境变量 `CLOUD_HELPER_URL=http://<YOUR_SERVER_IP>:18090`（前端开发模式可通过 `VITE_CLOUD_HELPER_URL` 指定）。
