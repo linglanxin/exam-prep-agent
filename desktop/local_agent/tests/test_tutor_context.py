@@ -87,3 +87,22 @@ def test_local_pack_no_cloud_and_no_credential_reuse(tmp_path):
         changed = client.put(url,json={"provider":"deepseek","base_url":"https://example.invalid"}).json()
         assert not changed["has_api_key"] and first["source_id"] != changed["source_id"]
         assert client.put(url,json={"provider":"deepseek","reasoning_model":"unknown"}).status_code == 400
+
+
+def test_client_context_never_calls_a_provider(tmp_path):
+    def forbidden(*args):
+        raise AssertionError("unexpected external call")
+    app = create_app(settings=Settings(data_dir=tmp_path,local_api_token=LOCAL_TOKEN),allow_com=False,
+                     embed_fn=forbidden,llm_reasoning_fn=forbidden,web_search_fn=forbidden)
+    with TestClient(app, headers=HEADERS) as client:
+        sid, mid = _setup_subject_with_slides(client, HEADERS, tmp_path)
+        url = f"/local/subjects/{sid}/client-context"
+        version = app.state.store.get_material(mid)["revision_id"]
+        req = dict(materials=[dict(material_id=mid,revision_id=version)],page=14,query="未知概念")
+        miss = client.post(url,json=req).json()
+        assert not miss["prompt"] and miss["badge"] == "web_search_unavailable"
+        res = client.post(url,json=dict(req,mode="solve_problem")).json()
+        assert "快速排序" in res["prompt"] and "红黑树" not in res["prompt"]
+        assert res["sources"][0]["revision_id"] == version and res["badge"] == "model_derived"
+        assert "_evidence" not in str(res)
+        assert client.post(url,json=dict(req,materials=[])).status_code == 400

@@ -518,6 +518,11 @@ P4 additions (compatible with synchronous calls)
     }
     ```
 
+#### P5B official local client
+
+- POST /local/subjects/{id}/client-context accepts the prompt-pack body and always disables external vectors and inference. Returns the chat result fields plus prompt (string or null). A concept score below 0.45 returns web_search_unavailable and null, so no data is submitted. This client cannot verify web results. Text-only solve_problem uses local evidence or constrained derivation.
+- The Electron studyBridge operations client-status, client-ready, client-login, client-logout, client-inventory, client-test, client-ask and client-stop accept no executable, credentials or command-line overrides. client-ask takes {id,subject,context}, obtains evidence from the local endpoint, and returns a ChatResponse. client-stop cancels the matching id. Never retry or forward to another provider. client-inventory returns desktop, command, stale or missing using installation metadata only. client-logout targets the isolated Codex profile. New versions require an explicit single-turn test. Verified status belongs to the current desktop session, separate from the CLI-managed sign-in.
+
 #### P5A local read grants
 
 POST /local/external/read requires X-Local-Token. Electron supplies subject_id, versions (1–30 material IDs mapped to revision IDs), optional position {material_id,revision_id,page}, tool and arguments. Only Electron can forward a paired pipe request. The external stdio process receives a non-secret connection ID, no token. Read only, no embedding, file paths, questions, writes or inference. Invalid grant or location returns 403 MCP_SCOPE_DENIED. Unknown tools return 422. No endpoint registers a grant via HTTP.

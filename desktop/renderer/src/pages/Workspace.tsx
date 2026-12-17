@@ -39,6 +39,7 @@ import { ApiClientError, api } from "@/lib/api";
 import type {
   ChapterItem,
   ChatBadge,
+  ChatResponse,
   CitationSource,
   LLMSettings,
   LocalTaskStatus,
@@ -241,8 +242,20 @@ export function Workspace({ subject, offlineMode, llmSettings, initialJump, onJu
   const [urlInput, setUrlInput] = useState("");
   const [chatMode, setChatMode] = useState<"concept" | "solve_problem">("concept");
   const [query, setQuery] = useState("");
-  const tutor=useTutorControls(scope+":sessions:"+(llmSettings?.source_id || llmSettings?.provider || "unknown"),
+  const [codexReady,setCodexReady]=useState(false);
+  const [useCodex,setUseCodex]=useState(false);
+  useEffect(()=>{
+    let active=true;
+    if(offlineMode) {setCodexReady(false);return;}
+    void window.desktopBridge?.studyBridge?.("client-ready").then(ready=>{
+      if(active)setCodexReady(ready===true);
+    }).catch(()=>setCodexReady(false));
+    return ()=>{active=false;};
+  },[offlineMode]);
+  const apiTutor=useTutorControls(scope+":sessions:"+(llmSettings?.source_id || llmSettings?.provider || "unknown"),
     activeMaterial,previewPage,materials,selected);
+  const codexTutor=useTutorControls(scope+":sessions:codex-cli",activeMaterial,previewPage,materials,selected);
+  const tutor=useCodex?codexTutor:apiTutor;
   const {setMessages}=tutor;
   const messages=tutor.current.messages;
   const [partial,setPartial]=useState("");
@@ -705,7 +718,7 @@ export function Workspace({ subject, offlineMode, llmSettings, initialJump, onJu
 
   const [attachment,setAttachment]=useState("");
   const fileSequence=useRef(0);
-  const canOnlineChat = !offlineMode && !!llmSettings?.has_api_key;
+  const canOnlineChat = !offlineMode && (useCodex?codexReady:!!llmSettings?.has_api_key);
   const packSequence=useRef(0);
   function resetConversation() {
     packSequence.current++;
@@ -714,7 +727,7 @@ export function Workspace({ subject, offlineMode, llmSettings, initialJump, onJu
   }
   function attach(file:File) {
     const seq=++fileSequence.current;
-    if(!canOnlineChat || !llmSettings?.accepts_image) {
+    if(!canOnlineChat || useCodex || !llmSettings?.accepts_image) {
       setErrorBanner("此来源仅支持文字，请粘贴文字或使用原文选区。");return;
     }
     if(file.type!=="image/png" || file.size>5*1024*1024) {
@@ -742,14 +755,14 @@ export function Workspace({ subject, offlineMode, llmSettings, initialJump, onJu
     return true;
   }
   async function send(text:string,reading:ReadingScope|null,mode:typeof chatMode,image?:string) {
-    if(!canOnlineChat || !llmSettings || !text || sending || tutor.controller.current || !checkScope(reading)) return;
+    if(!canOnlineChat || (!useCodex && !llmSettings) || !text || sending || tutor.controller.current || !checkScope(reading)) return;
     const controller=new AbortController();
     tutor.controller.current=controller;
     const id=crypto.randomUUID();
     const request=buildRequest(text,reading,mode);
     const terms=mode==="concept"?[subject.book_title,subject.name,text].filter(Boolean).join(" "):
       subject.name+" "+text+" 题解 site:csdn.net OR site:cnblogs.com";
-    const allow_web=llmSettings.supports_web_search && window.confirm("本地证据不足时，允许联网搜索以下内容吗？取消将禁用本轮联网。\n"+terms);
+    const allow_web=!useCodex && llmSettings?.supports_web_search && window.confirm("本地证据不足时，允许联网搜索以下内容吗？取消将禁用本轮联网。\n"+terms);
     setSending(true);setErrorBanner(null);setPartial("");setPackPreview(null);
     packSequence.current++;
     setMessages(prev=>[...prev,{id:"u"+id,role:"user",content:text,reading,mode,hadImage:!!image},
@@ -757,11 +770,19 @@ export function Workspace({ subject, offlineMode, llmSettings, initialJump, onJu
     let progress="";
     const finish=(answer:Partial<Message>)=>setMessages(prev=>prev.map(m=>m.id===id?{...m,...answer}:m));
     try {
-      const payload={...request,session_id:tutor.current.id,request_id:id,allow_web,
-        source_id:llmSettings.source_id,image_base64:image,provider:llmSettings.provider,model:llmSettings.reasoning_model};
-      const res=await streamChat(subject.subject_id,payload,controller.signal,delta=>{
-        if(!controller.signal.aborted) {progress+=delta;setPartial(progress);}
-      });
+      let res:ChatResponse;
+      if(useCodex) {
+        const bridge=window.desktopBridge?.studyBridge;
+        if(!bridge || image) throw Error("Codex 仅支持文字，未发送");
+        controller.signal.addEventListener("abort",()=>{void bridge("client-stop",{id}).catch(()=>{});},{once:true});
+        res=await bridge("client-ask",{id,subject:subject.subject_id,context:request}) as ChatResponse;
+      } else {
+        const payload={...request,session_id:tutor.current.id,request_id:id,allow_web,
+          source_id:llmSettings!.source_id,image_base64:image,provider:llmSettings!.provider,model:llmSettings!.reasoning_model};
+        res=await streamChat(subject.subject_id,payload,controller.signal,delta=>{
+          if(!controller.signal.aborted) {progress+=delta;setPartial(progress);}
+        });
+      }
       if(controller.signal.aborted) throw new Error("已停止");
       const content=res.warning_banner && res.answer_md.startsWith(res.warning_banner)?
         res.answer_md.slice(res.warning_banner.length).trim():res.answer_md;
@@ -770,7 +791,7 @@ export function Workspace({ subject, offlineMode, llmSettings, initialJump, onJu
     } catch(err) {
       const stopped=controller.signal.aborted;
       finish({status:stopped?"stopped":"failed",content:progress});
-      if(!stopped) setErrorBanner(err instanceof Error?err.message:"提问失败");
+      if(!stopped) setErrorBanner(err instanceof Error?err.message.replace(/^.*?Error: /,""):"提问失败");
     } finally {
       if(tutor.controller.current===controller) {
         tutor.controller.current=null;setSending(false);setPartial("");
@@ -790,7 +811,7 @@ export function Workspace({ subject, offlineMode, llmSettings, initialJump, onJu
     const seq=++packSequence.current;
     setErrorBanner(null);
     try {
-      const request={...buildRequest(query.trim(),tutor.reading,chatMode),local_only:offlineMode || !llmSettings?.has_api_key};
+      const request={...buildRequest(query.trim(),tutor.reading,chatMode),local_only:useCodex || offlineMode || !llmSettings?.has_api_key};
       const res=await api.promptPack(subject.subject_id,request);
       if(packSequence.current!==seq) return;
       setPackPreview(res.prompt_text);
@@ -1319,7 +1340,7 @@ export function Workspace({ subject, offlineMode, llmSettings, initialJump, onJu
         <div onMouseUp={e=>{
           const sel=window.getSelection();
           if(sel && !sel.isCollapsed && sel.anchorNode && sel.focusNode && e.currentTarget.contains(sel.anchorNode) &&
-            e.currentTarget.contains(sel.focusNode)) tutor.setQuote(sel.toString().trim());
+            e.currentTarget.contains(sel.focusNode)) {apiTutor.setQuote(sel.toString().trim());codexTutor.setQuote(sel.toString().trim());}
         }} className={side ? "min-w-[300px] flex-1" : "min-w-0 flex-1"}>
         {activeMaterial && isMarkdown(activeMaterial.filename) ? (
           <MarkdownPreviewPane
@@ -1420,8 +1441,17 @@ export function Workspace({ subject, offlineMode, llmSettings, initialJump, onJu
           </div>
           <div className="flex min-w-0 items-center gap-2">
             <div className="w-full min-w-0">
+              {(codexReady || useCodex) && <div className="mb-2 flex gap-2 text-xs">
+                <select aria-label="AI 来源" className="min-w-0 flex-1 bg-transparent" disabled={sending}
+                  value={useCodex?"codex":"api"} onChange={e=>{
+                    resetConversation();setUseCodex(e.target.value==="codex");
+                  }}>
+                  <option value="api">{llmSettings?.provider||"DeepSeek"} API</option>
+                  <option disabled={!codexReady} value="codex">Codex CLI · ChatGPT 额度</option>
+                </select>
+              </div>}
               <TutorControls t={tutor} busy={sending} reset={resetConversation}
-                model={llmSettings?.has_api_key ? llmSettings.provider+" · "+llmSettings.reasoning_model : "模式 B · 无 Key"} />
+                model={useCodex?"Codex · 仅文字":llmSettings?.has_api_key ? llmSettings.provider+" · "+llmSettings.reasoning_model : "模式 B · 无 Key"} />
             </div>
           </div>
         </div>
@@ -1432,7 +1462,7 @@ export function Workspace({ subject, offlineMode, llmSettings, initialJump, onJu
               <Sparkles className="mb-4 h-6 w-6 text-clay-500" />
               <h2 className="text-[22px] font-bold">{chatMode === "concept" ? "想弄懂哪个知识点？" : "哪一步卡住了？"}</h2>
               <p className="mt-2 text-[13px] leading-6 text-ink-500">
-                {llmSettings?.has_api_key ? "默认使用选区或当前页。点击回答中的引用可返回原文。"
+                {canOnlineChat ? "默认使用选区或当前页。点击回答中的引用可返回原文。"
                   : "输入问题后，复制带有课程资料的提示词，粘贴到你常用的 AI 对话中。"}
               </p>
               <div className="mt-5 divide-y divide-line border-y border-line">
@@ -1583,6 +1613,7 @@ export function Workspace({ subject, offlineMode, llmSettings, initialJump, onJu
         </div>
 
         <form onSubmit={handleSendChat} className="shrink-0 p-3 pt-0">
+          {useCodex && <p className="mb-1 text-xs text-ink-500">发送问题、同范围近期对话和命中片段到 Codex。无联网核实，不自动切换 API。</p>}
           {errorBanner && (
             <div
               data-testid="workspace-error-banner"
@@ -1619,7 +1650,7 @@ export function Workspace({ subject, offlineMode, llmSettings, initialJump, onJu
 
             <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-line-soft pt-2">
               <div className="flex flex-wrap items-center gap-1.5">
-                {canOnlineChat && llmSettings?.accepts_image && <label className="cursor-pointer text-xs">
+                {canOnlineChat && !useCodex && llmSettings?.accepts_image && <label className="cursor-pointer text-xs">
                   截图<input className="hidden" type="file" accept="image/png"
                     onChange={e=>{const file=e.target.files?.[0]; if(file) attach(file); e.target.value="";}} />
                 </label>}

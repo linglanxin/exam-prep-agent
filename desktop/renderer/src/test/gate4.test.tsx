@@ -169,6 +169,42 @@ describe("Verification Gate 4 — Desktop Frontend Automated Suite", () => {
     await waitFor(() => expect(screen.getByTestId("pdf-current-page")).toHaveTextContent("14"));
   });
 
+  it("isolates Codex history and does not fall back to the configured API",async()=>{
+    const fetchMock=vi.fn(async(_input:RequestInfo|URL)=>jsonResponse({materials:[],chapters:[]}));
+    vi.stubGlobal("fetch",fetchMock);
+    const requests:unknown[]=[];
+    window.desktopBridge!.studyBridge=vi.fn(async(op:string,value?:unknown)=>{
+      if(op==="client-ready") return true;
+      if(op==="client-ask"){
+        requests.push(value);
+        if(requests.length===2) throw new Error("Codex 额度不足或限流");
+        return {answer_md:"模拟独立回答",badge:"model_derived",sources:[],web_sources:[]};
+      }
+    });
+    render(<Workspace subject={{subject_id:"sub",name:"课",isbn:null,book_title:null}}
+      offlineMode={false} llmSettings={{provider:"deepseek",has_api_key:true,base_url:"https://api.deepseek.com",
+      reasoning_model:"deepseek-v4-pro",fast_model:"deepseek-flash",api_key_masked:null,supports_web_search:false}}/>);
+    const source=await screen.findByLabelText("AI 来源");
+    const input=screen.getByPlaceholderText(/输入概念或题目/);
+    const send=(query:string)=>{
+      fireEvent.change(input,{target:{value:query}});
+      fireEvent.click(screen.getByTestId("chat-send-btn"));
+    };
+    expect(source).toHaveValue("api");
+    fireEvent.change(source,{target:{value:"codex"}});
+    send("问题一");
+    await screen.findByText("模拟独立回答");
+    fireEvent.change(source,{target:{value:"api"}});
+    expect(screen.queryByText("模拟独立回答")).toBeNull();
+    fireEvent.change(source,{target:{value:"codex"}});
+    expect(screen.getByText("模拟独立回答")).toBeTruthy();
+    send("问题二");
+    await screen.findByText("Codex 额度不足或限流");
+    expect(requests).toHaveLength(2);
+    expect(requests[1]).toMatchObject({context:{query:"问题二",history:[{question:"问题一",answer:"模拟独立回答"}]}});
+    expect(fetchMock.mock.calls.flat().some(arg=>String(arg).includes("/chat"))).toBe(false);
+  });
+
   it("never sends on Enter without a key and can still pack the question",async()=>{
     const fetchMock=vi.fn(async(input:RequestInfo|URL)=>{
       const url=String(input);

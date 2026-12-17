@@ -1,3 +1,5 @@
+import {clientInventory} from "./clientInventory";
+import {clientActions} from "./clientActions";
 import {app, clipboard, BrowserWindow, ipcMain, powerMonitor} from "electron";
 import {randomBytes} from "node:crypto";
 import {createServer, Server, Socket} from "node:net";
@@ -27,7 +29,9 @@ export function installConnections(window:()=>BrowserWindow|null, account:()=>st
     g.socket?.destroy();
     g.server.close();
   }
+  const clientsApi=clientActions(connected,url,token);
   function reset() {
+    clientsApi.reset();
     grants.forEach(close);
     position=undefined;owner="";events.length=0;
   }
@@ -85,6 +89,8 @@ export function installConnections(window:()=>BrowserWindow|null, account:()=>st
     }
     if(op==="position") {position=value||undefined;return;}
     if(!connected()) {reset();throw Error("请重新登录后开启外部连接");}
+    if(op==="client-inventory") return clientInventory();
+    if(["client-status","client-ready","client-stop","client-logout","client-test","client-login","client-ask"].includes(op)) return clientsApi.invoke(op,value);
     if(op==="status") return {ready:fs.existsSync(command),events,grants:[...grants.values()].map(g=>({
       id:g.id,client:g.client,subject:g.subject,titles:g.titles,versions:g.versions,current:g.current,
       pair:g.pair,expires:g.expires,paused:g.paused,waiting:!!g.socket && !g.expires

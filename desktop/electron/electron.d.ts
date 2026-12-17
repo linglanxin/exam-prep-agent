@@ -12,16 +12,6 @@ declare class Buffer extends Uint8Array {
   subarray(begin?: number, end?: number): Buffer;
 }
 
-declare module "node:child_process" {
-  export interface ChildProcess {
-    pid?: number;
-    killed: boolean;
-    kill(signal?: string): boolean;
-    on(event: string, listener: (...args: any[]) => void): this;
-  }
-  export function spawn(command: string, args: string[], options?: Record<string, any>): ChildProcess;
-}
-
 declare module "node:crypto" {
   const crypto: {
     randomBytes(size: number): Buffer;

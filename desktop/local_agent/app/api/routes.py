@@ -487,6 +487,11 @@ def stream_chat(subject_id: str, payload: StreamPayload, request: Request):
     return StreamingResponse(events, media_type="application/x-ndjson", headers={"Cache-Control": "no-store"})
 
 
+@router.post("/subjects/{subject_id}/client-context")
+def client_context(subject_id: str, payload: PromptPackPayload, request: Request):
+    return request.app.state.tutor_agent.client_context(subject_id, **payload.model_dump())
+
+
 @router.post("/subjects/{subject_id}/prompt-pack")
 def tutor_prompt_pack(subject_id: str, payload: PromptPackPayload, request: Request) -> dict[str, Any]:
     return request.app.state.tutor_agent.build_prompt_pack(
