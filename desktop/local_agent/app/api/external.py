@@ -1,4 +1,5 @@
 """Private bridge endpoint. Only Electron supplies a grant, never MCP arguments."""
+import hashlib
 import json
 import re
 from typing import Literal
@@ -39,6 +40,20 @@ class Arguments(BaseModel):
 
 def deny():
     raise AppError(403, "MCP_SCOPE_DENIED", "未授权、版本已变化或定位不可用")
+
+
+def markdown_text(store, mid):
+    # Read only the authorized version, never a caller-supplied path or a changed original.
+    row = store._conn.execute("""SELECT m.raw_rel_path,i.fingerprint FROM active_materials m
+        JOIN library_items i USING(material_id) WHERE m.material_id=?""",(mid,)).fetchone()
+    try:
+        with store.resolve_safe_rel_path(row[0]).open("rb") as handle:
+            data = handle.read(50 * 1024 * 1024 + 1)
+        if len(data)>50*1024*1024 or hashlib.sha256(data).hexdigest()!=row[1]:
+            deny()
+        return data.decode("utf-8-sig")
+    except (OSError, UnicodeError):
+        deny()
 
 
 def section(body, title):
@@ -126,12 +141,13 @@ def read(payload: Read, request: Request):
         if tool == "read_section":
             if not args.heading or not item["filename"].lower().endswith((".md", ".markdown")):
                 deny()
-            rows = db.execute("""SELECT content FROM knowledge_chunks WHERE material_id=?
-                               AND subject_id=? ORDER BY rowid LIMIT 2500""", (mid,sid))
-            return dict(result, text=section("".join(row[0] for row in rows), args.heading))
+            return dict(result, text=section(markdown_text(store,mid), args.heading))
         page = location.page
         if not page or page > max(1, item["page_count"] or 1):
             deny()
+        if item["filename"].lower().endswith((".md",".markdown")):
+            text = markdown_text(store,mid)
+            return dict(result,page=page,text=text[:4000],truncated=len(text)>4000)
         rows = db.execute("""SELECT content FROM knowledge_chunks WHERE material_id=? AND subject_id=?
                             AND preview_page_no=? ORDER BY rowid LIMIT 12""", (mid,sid,page))
         text = "\n".join(r[0] for r in rows)

@@ -113,6 +113,7 @@ export function PdfPreviewPane({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [loadedBytes, setLoadedBytes] = useState<Uint8Array | null>(null);
   const [pdfDoc, setPdfDoc] = useState<import("pdfjs-dist").PDFDocumentProxy | null>(null);
+  const zoomAnchor=useRef<{page:string;fraction:number;y:number;x:number;horizontal:number;vertical:number}|null>(null);
   const [zoom, setZoom] = useState<number>(() => {
     const value = storageKey ? readPreference<number>(storageKey + ":zoom", 1) : 1;
     return Number.isFinite(value) ? clampZoom(value) : 1;
@@ -404,6 +405,43 @@ export function PdfPreviewPane({
   useEffect(() => {
     if (pdfDoc && targetPage > pdfDoc.numPages) onPageChange(pdfDoc.numPages);
   }, [pdfDoc, targetPage, onPageChange]);
+  // Zoom changes virtual estimates first, then PDF.js supplies measured page sizes.
+  useEffect(()=>{
+    const anchor=zoomAnchor.current;
+    zoomAnchor.current=null;
+    const el=containerRef.current;
+    if(!anchor || !el || viewMode!=="document") return;
+    const content=el.querySelector("[data-index]")?.parentElement;
+    if(!content)return;
+    let estimated=false;
+    const align=()=>{
+      const leaf=el.querySelector('[data-reader-page="'+anchor.page+'"]');
+      if(!leaf){
+        // Large jumps can temporarily unmount the page until the virtual range catches up.
+        if(!estimated) el.scrollTop=anchor.vertical*el.scrollHeight-anchor.y;
+        estimated=true;
+        return;
+      }
+      if(leaf.parentElement) observer.observe(leaf.parentElement,changes);
+      const box=leaf.getBoundingClientRect();
+      el.scrollTop+=box.top-el.getBoundingClientRect().top+anchor.fraction*box.height-anchor.y;
+      el.scrollLeft=anchor.horizontal*el.scrollWidth-anchor.x;
+    };
+    const observer=new MutationObserver(align);
+    const changes={attributes:true,attributeFilter:["style"]};
+    observer.observe(content,{...changes,childList:true});
+    align();
+    const stop=()=>{
+      observer.disconnect();
+      el.removeEventListener("wheel",stop);
+      el.removeEventListener("pointerdown",stop);
+    };
+    el.addEventListener("wheel",stop);
+    el.addEventListener("pointerdown",stop);
+    const timer=setTimeout(stop,450);
+    return ()=>{clearTimeout(timer);stop();};
+  },[zoom,viewMode,citationJumpKey]);
+
   const effectiveTotalPages = pdfDoc?.numPages ?? Math.max(totalPages, material?.page_count || 0, targetPage, 1);
 
   const goPrevPage = useCallback(() => {
@@ -451,6 +489,18 @@ export function PdfPreviewPane({
         const relY = (el.scrollTop + mouseY) / contentH;
         const delta = e.deltaY < 0 ? 0.15 : -0.15;
 
+        if (clampZoom(zoom+delta)===zoom) return;
+        if(viewMode==="document"){
+          const leaves=Array.from(el.querySelectorAll<HTMLElement>("[data-reader-page]"));
+          const leaf=leaves.find(item=>item.getBoundingClientRect().bottom>=e.clientY) ?? leaves.at(-1);
+          if(leaf){
+            const box=leaf.getBoundingClientRect();
+            zoomAnchor.current={page:leaf.dataset.readerPage!,fraction:(e.clientY-box.top)/box.height,
+              y:mouseY,x:mouseX,horizontal:relX,vertical:relY};
+            setZoom(prev=>clampZoom(prev+delta));
+            return;
+          }
+        }
         setZoom((prev) => clampZoom(prev + delta));
 
         if (typeof requestAnimationFrame === "function") {
@@ -720,7 +770,7 @@ export function PdfPreviewPane({
           )}
 
           {!loading && !errorMsg && pdfDoc && !isSlideMode &&
-            <ContinuousPdf scroll={containerRef} doc={pdfDoc} width={Math.max(180,containerSize.width-48)}
+            <ContinuousPdf jumpKey={citationJumpKey} highlight={jumpHighlight} scroll={containerRef} doc={pdfDoc} width={Math.max(180,containerSize.width-48)}
               zoom={zoom} tools={tools} canEdit={!offline && tools.canWrite} page={targetPage} go={onPageChange}/>}
           {!loading && !errorMsg && (!pdfDoc || isSlideMode) && (
             <div className="m-auto flex shrink-0 flex-col items-center">

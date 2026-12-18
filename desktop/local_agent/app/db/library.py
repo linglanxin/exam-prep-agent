@@ -104,10 +104,18 @@ def replace(store, sid, target, revision, source, draft, checksum):
             display_name=?,folder=?,tags_json=?,source=?,
             fingerprint=(SELECT fingerprint FROM library_items WHERE material_id=?) WHERE material_id=?""",
             ("旧版 · " + (old["display_name"] or old["filename"]), old["folder"],
-             old["tags_json"], source, target, draft))
+             old["tags_json"], None, target, draft))
         db.execute("UPDATE library_items SET revision_id=?,fingerprint=? WHERE material_id=?",
                    (new["revision_id"], checksum, target))
         db.execute("UPDATE library_items SET revision_id=? WHERE material_id=?", (revision, draft))
+
+
+def detach_conflicting_restore(db, mid):
+    # Older archives may still claim the live folder path. Keep the active owner.
+    db.execute("""UPDATE library_items SET source=NULL WHERE material_id=? AND trashed=1
+        AND EXISTS(SELECT 1 FROM library_items i JOIN materials m USING(material_id)
+                   WHERE i.source=library_items.source AND i.trashed=0 AND
+                   m.subject_id=(SELECT subject_id FROM materials WHERE material_id=?))""", (mid,mid))
 
 
 def update(store, sid: str, ids: list[str], changes: dict) -> int:
@@ -134,9 +142,13 @@ def update(store, sid: str, ids: list[str], changes: dict) -> int:
     ids = list(dict.fromkeys(ids))
     sql = ", ".join(f"{k}=?" for k in fields)
     with store._lock, store._conn as db:
-        count = db.executemany(f"""UPDATE library_items SET {sql} WHERE material_id=? AND
-            EXISTS(SELECT 1 FROM materials m WHERE m.material_id=library_items.material_id AND m.subject_id=?)""",
-            [(*fields.values(), mid, sid) for mid in ids]).rowcount
+        count = 0
+        for mid in ids:
+            if fields.get("trashed") == 0:
+                detach_conflicting_restore(db, mid)
+            count += db.execute(f"""UPDATE library_items SET {sql} WHERE material_id=? AND
+                EXISTS(SELECT 1 FROM materials m WHERE m.material_id=library_items.material_id AND m.subject_id=?)""",
+                (*fields.values(), mid, sid)).rowcount
         if count != len(ids):
             raise AppError(404, "NOT_FOUND", "资料不属于该课程或已删除")
     return count

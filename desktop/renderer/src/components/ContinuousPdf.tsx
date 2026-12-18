@@ -10,9 +10,11 @@ interface Book {
   tools:ReturnType<typeof usePdfTools>;
   canEdit:boolean;
   page:number;
+  jumpKey:number;
+  highlight:boolean;
 }
 
-function Leaf({doc,width,zoom,tools,canEdit,page,number}:Book & {number:number}) {
+function Leaf({doc,width,zoom,tools,canEdit,page,number,highlight}:Book & {number:number}) {
   const ref=useRef<HTMLCanvasElement>(null);
   const [rendered,setRendered]=useState<RenderedPage|null>(null);
   const [error,setError]=useState(false);
@@ -41,7 +43,7 @@ function Leaf({doc,width,zoom,tools,canEdit,page,number}:Book & {number:number})
     return ()=>{alive=false;cancel?.();};
   },[doc,number,rotation,width,zoom]);
   return <div data-reader-page={number} className="relative mx-auto w-fit pb-4">
-    <div className="pdf-surface relative">
+    <div className={"pdf-surface relative"+(highlight && number===page?" ring-4 ring-amber-500":"")}>
       <canvas className="sheet block" ref={ref} style={{width:rendered?.viewport.width??width*zoom,height:rendered?.viewport.height??width*zoom*1.414}}/>
       {error && <span role="alert" className="absolute inset-4">第 {number} 页渲染失败</span>}
       {rendered && <PageOverlay tools={{...tools,rendered,needle:page===number?tools.needle:""}} canEdit={canEdit}/>}
@@ -59,19 +61,42 @@ export function ContinuousPdf({scroll,go,...book}:Book & {
   const reported=useRef(0);
   const current=useRef(page);
   current.current=page;
+  const lastJump=useRef(book.jumpKey);
+  const zoomPage=useRef<number|null>(null);
+  useLayoutEffect(()=>{list.measure();},[doc,width,zoom,tools.rotation,list]);
   useLayoutEffect(()=>{
-    list.measure();
-    list.scrollToIndex(current.current-1,{align:"start"});
-  },[doc,width,zoom,tools.rotation,list]);
-  useLayoutEffect(()=>{
-    if(page!==reported.current) list.scrollToIndex(page-1,{align:"start"});
+    const explicit=lastJump.current!==book.jumpKey;
+    lastJump.current=book.jumpKey;
+    const selection=window.getSelection();
+    const leaf=selection?.anchorNode?.parentElement?.closest("[data-reader-page]");
+    const selected=leaf && scroll.current?.contains(leaf) && !selection?.isCollapsed &&
+      leaf.getAttribute("data-reader-page")===String(page);
+    if(explicit || (page!==reported.current && !selected)) list.scrollToIndex(page-1,{align:"start"});
     reported.current=page;
-  },[page,list]);
+  },[page,list,book.jumpKey,scroll]);
   useEffect(()=>{
     const el=scroll.current;
     if(!el)return;
+    // A zoom redraw can clear the DOM selection and emit multiple scrollend events.
+    // Preserve the chosen reading scope until deliberate navigation or it leaves view.
+    const release=()=>{zoomPage.current=null;};
+    const wheel=(event:WheelEvent)=>{
+      zoomPage.current=event.ctrlKey || event.metaKey ? current.current : null;
+    };
     function sync(){
       if(!el)return;
+      if(zoomPage.current===current.current){
+        const pageEl=el.querySelector('[data-reader-page="'+current.current+'"]');
+        const box=pageEl?.getBoundingClientRect(), viewport=el.getBoundingClientRect();
+        if(box && box.bottom>viewport.top && box.top<viewport.bottom)return;
+        release();
+      }
+      const selection=window.getSelection();
+      const leaf=selection?.anchorNode?.parentElement?.closest("[data-reader-page]");
+      if(leaf && el.contains(leaf) && !selection?.isCollapsed){
+        const bounds=leaf.getBoundingClientRect(), viewport=el.getBoundingClientRect();
+        if(bounds.bottom>viewport.top && bounds.top<viewport.bottom) return;
+      }
       const hit=list.getVirtualItemForOffset(el.scrollTop+Math.min(100,el.clientHeight/4));
       if(hit && hit.index+1!==current.current){
         reported.current=hit.index+1;
@@ -79,7 +104,15 @@ export function ContinuousPdf({scroll,go,...book}:Book & {
       }
     }
     el.addEventListener("scrollend",sync);
-    return ()=>el.removeEventListener("scrollend",sync);
+    el.addEventListener("wheel",wheel,{capture:true,passive:true});
+    el.addEventListener("pointerdown",release);
+    el.addEventListener("keydown",release);
+    return ()=>{
+      el.removeEventListener("scrollend",sync);
+      el.removeEventListener("wheel",wheel,true);
+      el.removeEventListener("pointerdown",release);
+      el.removeEventListener("keydown",release);
+    };
   },[scroll,list,go]);
   return <div className="relative mx-auto shrink-0" style={{height:list.getTotalSize(),width:width*zoom}}>
     {list.getVirtualItems().map(v=><div key={v.key} data-index={v.index} ref={list.measureElement}

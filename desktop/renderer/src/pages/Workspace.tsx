@@ -454,9 +454,11 @@ export function Workspace({ subject, offlineMode, llmSettings, initialJump, onJu
           continue;
         }
 
+        let readingScan=!!entry.scanId;
         try {
           const bytes=entry.scanId?await window.desktopBridge?.scanFolder?.("read",entry.scanId):undefined;
           if(entry.scanId && !(bytes instanceof Uint8Array)) throw Error("请重新扫描");
+          readingScan=false;
           const upload=bytes instanceof Uint8Array?new File([new Uint8Array(bytes)],file.name):file;
           const started = await api.uploadMaterial(subject.subject_id, upload, undefined, undefined, relativePath, entry.copy, entry.replace, offlineMode);
           setTask(started);
@@ -477,6 +479,11 @@ export function Workspace({ subject, offlineMode, llmSettings, initialJump, onJu
             succeeded += 1;
           }
         } catch (err: unknown) {
+          if(readingScan){
+            failed.push({filename,reason:"文件已变化或扫描已过期，请重新扫描"});
+            completed++;
+            continue;
+          }
           failed.push({
             filename,
             reason: err instanceof ApiClientError ? err.message : "上传失败",

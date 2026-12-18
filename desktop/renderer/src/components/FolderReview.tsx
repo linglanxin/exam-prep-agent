@@ -19,7 +19,9 @@ export function FolderReview({subject,offline,busy,commit}:{subject:string;offli
       const {sources}=await api.folderSources(subject);
       const next=diffFolder(result,sources,offline);
       setReview(next);setChecked(next.rows.flatMap((r,i)=>r.kind==="新增"?[i]:[]));
-    }catch{setError("扫描未完成，请检查目录权限后重试。");}
+    }catch(error){
+      setError(String(error).includes("10000")?"扫描超过 10000 项，请选择较小的子目录。":"扫描未完成，请检查目录权限后重试。");
+    }
     finally{setScanning(false);}
   }
   async function apply(){

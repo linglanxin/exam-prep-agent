@@ -136,6 +136,7 @@ def write_note(store, sid, mid, data):
                 chapter = old["chapter_id"]
                 db.execute("UPDATE materials SET filename=?,raw_rel_path=?,preview_rel_path=? WHERE material_id=?",
                            (title, rel, rel, mid))
+                db.execute("UPDATE annotations SET revision_id=? WHERE revision_id=?", (rev,old["revision_id"]))
                 db.execute("UPDATE reading_states SET revision_id=? WHERE revision_id=?",
                            (rev, old["revision_id"]))
             db.execute("UPDATE library_items SET revision_id=?,fingerprint=? WHERE material_id=?",

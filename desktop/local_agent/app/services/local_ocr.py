@@ -29,23 +29,50 @@ async def _read(image: Image.Image) -> str:
         bitmap.close()
 
 
-def recognize(image: Image.Image) -> str:
+async def _recognize(image: Image.Image) -> str:
     try:
-        with _lock:
-            return asyncio.run(asyncio.wait_for(_read(image),timeout=20))
+        return await asyncio.wait_for(_read(image), timeout=20)
     except (ImportError, OSError, RuntimeError, ValueError, AttributeError):
         return ""
 
 
-def scan_page(path, number: int) -> str:
+def recognize(image: Image.Image) -> str:
+    return asyncio.run(_recognize(image))
+
+
+def scan_pages(path, numbers: list[int]) -> dict[int, str]:
+    """One PDF handle and event loop per batch. Serialize PDFium, never OCR waits."""
     import pypdfium2 as pdfium
+    result = {}
     with _lock:
         doc = pdfium.PdfDocument(str(path))
-        try:
-            page = doc[number-1]
-            scale = min(2.5, 3000/max(page.get_size()))
-            bitmap = page.render(scale=scale)
-            image = bitmap.to_pil().copy()
-        finally:
+    try:
+        with asyncio.Runner() as runner:
+            for number in numbers:
+                try:
+                    with _lock:
+                        page = doc[number-1]
+                        try:
+                            width, height = page.get_size()
+                            # Avoid oversizing text in panoramic slides and cropped strips.
+                            scale = 1.5 if width > 2 * height else 2.5
+                            bitmap = page.render(scale=min(scale, 3000/max(width,height)))
+                            try:
+                                image = bitmap.to_pil().copy()
+                            finally:
+                                bitmap.close()
+                        finally:
+                            page.close()
+                    with image:
+                        result[number] = runner.run(_recognize(image))
+                except Exception:
+                    # Keep other pages readable if a single raster cannot be decoded.
+                    result[number] = ""
+    finally:
+        with _lock:
             doc.close()
-    return recognize(image)
+    return result
+
+
+def scan_page(path, number: int) -> str:
+    return scan_pages(path,[number])[number]

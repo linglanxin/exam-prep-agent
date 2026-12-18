@@ -23,20 +23,20 @@ export function clientActions(connected:()=>boolean,url:string,token:string) {
       if(signal.aborted || !connected()) throw Error("连接已停止");
     }
     try {
-      const info=await inspectCodex().catch(()=>{throw Error("未检测到可验证的官方 Codex CLI，或版本不支持隔离");});
+      const info=await inspectCodex(signal).catch(()=>{check();throw Error("未检测到可验证的官方 Codex CLI，或版本不支持隔离");});
       check();
       if(!info.loggedIn || verified!==info.version) verified="";
       if(op==="client-logout") {
         verified="";
         if(info.loggedIn) await logoutCodex(info.bin,signal);
         check();
-        if((await inspectCodex()).loggedIn) throw Error("仍处于登录状态，请重新检测");
+        if((await inspectCodex(signal)).loggedIn) throw Error("仍处于登录状态，请重新检测");
         return {version:info.version,loggedIn:false,verified:false};
       }
       if(op==="client-login" && !info.loggedIn) {
         await loginCodex(info.bin,signal);
         check();
-        const after=await inspectCodex();
+        const after=await inspectCodex(signal);
         check();
         if(after.bin!==info.bin || after.version!==info.version) throw Error("客户端已更新，请重新检测");
         info.loggedIn=after.loggedIn;

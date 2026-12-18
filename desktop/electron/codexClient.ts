@@ -1,10 +1,10 @@
-import {execFile, spawn} from "node:child_process";
-import {promisify} from "node:util";
+import {execFile, spawn,type ChildProcess} from "node:child_process";
+
 import {mkdir,mkdtemp, rmdir} from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
-const run=promisify(execFile);
+
 const sys=path.join(process.env.SystemRoot || "C:\\Windows","System32");
 const disabled=["view_image","defer_async_user_messaging","shell_tool","unified_exec","shell_snapshot","hooks","plugins","remote_plugin",
   "apps","browser_use","browser_use_external","computer_use","image_generation","memories",
@@ -27,18 +27,43 @@ function environment() {
   return env;
 }
 
-export async function inspectCodex() {
+function stopTree(child:ChildProcess) {
+  if(!child.pid || child.exitCode!==null || child.signalCode!==null) return;
+  if(process.platform!=="win32") {child.kill();return;}
+  execFile(path.join(sys,"taskkill.exe"),["/PID",String(child.pid),"/T","/F"],
+    {windowsHide:true,timeout:5000},error=>{if(error && child.exitCode===null) child.kill();});
+}
+
+function run(bin:string,args:string[],options:{
+  cwd:string;env:NodeJS.ProcessEnv;windowsHide:boolean;timeout:number;maxBuffer:number;signal?:AbortSignal;
+}){
+  const {signal,timeout,...config}=options;
+  return new Promise<{stdout:string;stderr:string}>((resolve,reject)=>{
+    if(signal?.aborted) {reject(Error("已停止"));return;}
+    let stopped=false;
+    const stop=()=>{if(!stopped){stopped=true;stopTree(child);}};
+    const child=execFile(bin,args,{...config,encoding:"utf8"},(error,stdout,stderr)=>{
+      clearTimeout(timer);
+      signal?.removeEventListener("abort",stop);
+      if(stopped || signal?.aborted) reject(Error("已停止"));
+      else if(error) reject(error);
+      else resolve({stdout,stderr});
+    });
+    const timer=setTimeout(stop,timeout);
+    signal?.addEventListener("abort",stop,{once:true});
+  });
+}
+
+export async function inspectCodex(signal?:AbortSignal) {
   const script=[
+    "[Console]::OutputEncoding=[Text.Encoding]::UTF8",
+    "function Test-OfficialCodex($exe){if(!$exe){return $false}; $sig=Get-AuthenticodeSignature -LiteralPath $exe -ErrorAction SilentlyContinue; return ($sig.Status -eq 'Valid' -and $sig.SignerCertificate.Subject -match 'O=\"OpenAI OpCo, LLC\"')}",
     "$cmd=Get-Command codex.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1",
     "$exe=$cmd.Source",
-    "if(!$exe){$pkg=Get-AppxPackage -Name OpenAI.Codex -ErrorAction SilentlyContinue | Select-Object -First 1; if($pkg){$exe=Join-Path $pkg.InstallLocation 'app/resources/codex.exe'}}",
-    "if(!$exe){exit 1}",
-    "$sig=Get-AuthenticodeSignature -LiteralPath $exe",
-    "if($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'O=\"OpenAI OpCo, LLC\"'){exit 2}",
-    "[Console]::OutputEncoding=[Text.Encoding]::UTF8",
+    "if(!(Test-OfficialCodex $exe)){$pkg=Get-AppxPackage -Name OpenAI.Codex -ErrorAction SilentlyContinue | Select-Object -First 1; if(!$pkg){exit 1}; $exe=Join-Path $pkg.InstallLocation 'app/resources/codex.exe'; if(!(Test-OfficialCodex $exe)){exit 2}}",
     "$exe"
   ].join(";");
-  const options={windowsHide:true,timeout:15000,maxBuffer:128000,cwd:os.tmpdir()};
+  const options={signal,windowsHide:true,timeout:15000,maxBuffer:128000,cwd:os.tmpdir()};
   const bin=(await run(path.join(sys,"WindowsPowerShell/v1.0/powershell.exe"),
     ["-NoProfile","-NonInteractive","-Command",script],{...options,
       env:{...environment(),PATH:process.env.PATH,PSModulePath:path.join(sys,"WindowsPowerShell/v1.0/Modules")}})).stdout.trim();
@@ -51,13 +76,14 @@ export async function inspectCodex() {
   if(!["--ignore-user-config","--ignore-rules","--ephemeral","--json"].every(k=>help.includes(k)))
     throw Error("版本不支持隔离");
   const login=await run(bin,["login","status"],cli).catch(()=>null);
+  signal?.throwIfAborted();
   const loggedIn=!!login && /Logged in using ChatGPT/i.test(login.stdout+login.stderr);
   return {bin,version,loggedIn,validatedBuild:version==="codex-cli 0.178.0-alpha.5"};
 }
 
 export async function loginCodex(bin:string,signal:AbortSignal) {
   await run(bin,["login"],{env:environment(),cwd:profile,windowsHide:true,timeout:180000,
-    maxBuffer:65536,signal}).catch(()=>{throw Error("登录未完成，请在官方页面重试");});
+    maxBuffer:65536,signal}).catch(()=>{throw Error(signal.aborted?"已取消登录":"登录未完成，请在官方页面重试");});
 }
 
 export async function logoutCodex(bin:string,signal:AbortSignal) {
@@ -74,7 +100,8 @@ export async function promptCodex(bin:string, text:string, signal:AbortSignal) {
       if(signal.aborted) {reject(Error("已停止"));return;}
       const child=spawn(bin,args,{cwd,env:environment(),shell:false,windowsHide:true});
       let buffer="",error="",answer="",done=false,invalid=false;
-      const stop=()=>child.kill();
+      let stopped=false;
+      const stop=()=>{if(!stopped){stopped=true;stopTree(child);}};
       const timer=setTimeout(stop,90000);
       signal.addEventListener("abort",stop,{once:true});
       child.stdout.setEncoding("utf8");
@@ -103,7 +130,7 @@ export async function promptCodex(bin:string, text:string, signal:AbortSignal) {
       child.on("error",()=>reject(Error("无法启动 Codex")));
       child.on("close",code=>{
         clearTimeout(timer);signal.removeEventListener("abort",stop);
-        if(!invalid && !signal.aborted && code===0 && done && answer?.trim()) resolve(answer.trim());
+        if(!stopped && !invalid && !signal.aborted && code===0 && done && answer?.trim()) resolve(answer.trim());
         else reject(Error(signal.aborted?"已停止":invalid?"工具隔离校验失败":/quota|usage limit|rate limit|429/i.test(error)?
           "Codex 额度不足或限流":/401|login|authentication/i.test(error)?"请在官方 Codex CLI 重新登录":
           "Codex 未完成回答，请检查客户端版本、权限或网络"));

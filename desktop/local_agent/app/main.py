@@ -44,7 +44,7 @@ def create_app(
     web_search_fn: Callable[[LLMRuntimeConfig, str], list[dict[str, str]]] | None = None,
     bilibili_transport: httpx.BaseTransport | None = None,
 ) -> FastAPI:
-    if settings is None and web_search_fn is None:
+    if web_search_fn is None:
         from app.services.reference_search import wikipedia
         web_search_fn = wikipedia
     cfg = settings or Settings.from_env()

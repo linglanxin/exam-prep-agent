@@ -47,8 +47,15 @@ def test_import_review(tmp_path):
         archived, = store.list_materials(sid, True)
         assert archived["revision_id"] == old["revision_id"]
         assert not store.get_exam_question("old")
+        archived_id = archived["material_id"]
+        assert store._conn.execute("SELECT source FROM library_items WHERE material_id=?", (archived_id,)).fetchone()[0] is None
+        # Simulate an archive created by v1.0.8.
+        with store._conn as db:
+            db.execute("UPDATE library_items SET source=? WHERE material_id=?", ("算法/第一章/笔记.md",archived_id))
         assert client.patch(f"/local/subjects/{sid}/library", headers=headers,
                             json={"material_ids": [archived["material_id"]], "trashed": False}).is_success
+        manifest = client.get(f"/local/subjects/{sid}/sources",headers=headers).json()["sources"]
+        assert [x["material_id"] for x in manifest if x["source"]=="算法/第一章/笔记.md"] == [mid]
         assert store.get_exam_question("old")["material_id"] == archived["material_id"]
         assert client.get(anchor, headers=headers, params=old_key).status_code == 400
         new_key = old_key | {"revision_id":store.get_material(mid)["revision_id"]}

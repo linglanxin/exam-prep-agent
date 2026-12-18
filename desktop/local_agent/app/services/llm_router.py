@@ -275,6 +275,7 @@ class LLMRouter:
                 {"type": "text", "text": user_prompt},
                 {"type": "image_url", "image_url": {"url": "data:image/png;base64," + data}},
             ]
+        stopped = False
         with httpx.stream("POST", cfg.base_url.rstrip("/") + "/chat/completions",
                           headers={"Authorization": f"Bearer {cfg.api_key}"}, json=payload, timeout=60.0) as resp:
             resp.raise_for_status()
@@ -284,20 +285,25 @@ class LLMRouter:
                 if not line.startswith("data:"):
                     continue
                 value = line[5:].strip()
+                if not value:
+                    continue
                 if value == "[DONE]":
                     if parts:
                         return "".join(parts)
                     break
                 data = json.loads(value)
                 if data.get("error"):
-                    break
+                    raise AppError(502, "UPSTREAM_ERROR", "回答流返回错误")
                 for choice in data.get("choices", [])[:1]:
                     if choice.get("finish_reason") in ("length", "content_filter"):
                         raise AppError(502, "UPSTREAM_ERROR", "回答被截断，未完成")
+                    stopped = choice.get("finish_reason") == "stop"
                     text = choice.get("delta", {}).get("content")
                     if text:
                         parts.append(text)
                         emit(text)
+        if stopped and parts and not cancelled.is_set():
+            return "".join(parts)
         raise AppError(502, "UPSTREAM_ERROR", "回答流异常结束，未完成")
 
     def complete_reasoning(
