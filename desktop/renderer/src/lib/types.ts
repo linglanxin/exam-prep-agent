@@ -248,6 +248,7 @@ export interface BilibiliSearchResponse {
 declare global {
   interface Window {
     desktopBridge?: {
+      scanFolder?: (op:"read"|"choose",id?:string)=>Promise<unknown>;
       studyBridge?: (op:string,value?:unknown)=>Promise<unknown>;
       getRuntimeConfig: () => Promise<RuntimeConfig>;
       saveSession: (session: DesktopSession) => Promise<{ ok: boolean }>;

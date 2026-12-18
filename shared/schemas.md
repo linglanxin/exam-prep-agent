@@ -619,3 +619,6 @@ POST annotation accepts optional color (amber by default, mint, rose, sky). PATC
 
 ### Library overview (schema v6)
 GET /local/library/overview?reader=... returns items with subject_id, material_id, revision_id, filename, display_name, category, chapter_id, folder, page_count, tags, favorite/trashed (0 or 1), preview_page_no, updated, marks (count), shelves. Includes hidden trash for recovery. PATCH /local/library/organize accepts reader, material_ids (1..500), action (shelf/tag/favorite/restore), optional value and remove. Returns updated count. Atomic across courses. Shelves, reading position and marks are reader-specific. Tags, favorites and trash follow the shared local library.
+
+### Manual folder review
+GET /local/subjects/{subject_id}/sources lists sources with material_id, revision_id, relative source and fingerprint for active folder imports. Electron library:scan choose returns opaque IDs, SHA-256 and relative paths only. read accepts one scan ID and checks its digest again. No persistent disk access grants. Re-select the original directory each time. Missing sources never delete library data.

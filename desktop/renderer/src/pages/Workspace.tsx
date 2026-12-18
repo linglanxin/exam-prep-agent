@@ -34,6 +34,7 @@ import {
   ORDERED_CATEGORIES,
 } from "@/components/MaterialContextMenu";
 import { MarkdownPreviewPane } from "@/components/MarkdownPreviewPane";
+import {FolderReview} from "@/components/FolderReview";
 import { ACCEPT_MATERIALS, droppedFiles, isMarkdown, prepareFiles, type ImportFile } from "@/lib/materialFiles";
 import { PdfPreviewPane } from "@/components/PdfPreviewPane";
 import { ApiClientError, api } from "@/lib/api";
@@ -451,7 +452,10 @@ export function Workspace({ subject, offlineMode, llmSettings, initialJump, onJu
         }
 
         try {
-          const started = await api.uploadMaterial(subject.subject_id, file, undefined, undefined, relativePath, entry.copy, entry.replace, offlineMode);
+          const bytes=entry.scanId?await window.desktopBridge?.scanFolder?.("read",entry.scanId):undefined;
+          if(entry.scanId && !(bytes instanceof Uint8Array)) throw Error("请重新扫描");
+          const upload=bytes instanceof Uint8Array?new File([new Uint8Array(bytes)],file.name):file;
+          const started = await api.uploadMaterial(subject.subject_id, upload, undefined, undefined, relativePath, entry.copy, entry.replace, offlineMode);
           setTask(started);
           const finalTask = await pollTaskUntilDone(started.task_id);
           if (!finalTask) {
@@ -1021,6 +1025,7 @@ export function Workspace({ subject, offlineMode, llmSettings, initialJump, onJu
                   {!offlineMode && <><br />MD · PDF · PPT · Word · 图片 · ZIP</>}
                 </p>
               </div>
+              <FolderReview subject={subject.subject_id} offline={offlineMode} busy={!!batchProgress || localReadOnly} commit={enqueueFilesUpload}/>
               {batchProgress && uploadQueueRef.current.length > 0 && <button className="text-xs text-clay-700"
                 onClick={() => { skippedRef.current += uploadQueueRef.current.length; uploadQueueRef.current = []; }}>取消剩余导入</button>}
               {pending.length > 0 && <div className="space-y-1 rounded-lg border border-line bg-paper p-2 text-xs">

@@ -1,3 +1,4 @@
+import {installScan} from "./folderScan";
 import {installConnections} from "./connections";
 import { app, BrowserWindow, ipcMain, Menu, protocol, safeStorage, session, shell } from "electron";
 import { ChildProcess, spawn } from "node:child_process";
@@ -61,6 +62,7 @@ interface CachedSession {
 let sidecarProcess: ChildProcess | null = null;
 let sidecarLogFd: number | null = null;
 let mainWindow: BrowserWindow | null = null;
+const resetScan=installScan(()=>mainWindow);
 let resetConnections=()=>{};
 
 function getSidecarLogPath(): string {
@@ -372,9 +374,10 @@ function createMainWindow(): void {
     void mainWindow.loadFile(rendererIndex);
   }
 
-  mainWindow.webContents.on("did-start-navigation", (_e,_url,inPlace,main)=>{if(main&&!inPlace)resetConnections();});
+  mainWindow.webContents.on("did-start-navigation", (_e,_url,inPlace,main)=>{if(main&&!inPlace){resetConnections();resetScan();}});
   mainWindow.webContents.on("render-process-gone",()=>resetConnections());
   mainWindow.on("closed", () => {
+    resetScan();
     resetConnections();
     mainWindow = null;
   });
@@ -432,6 +435,7 @@ ipcMain.handle("session:save", (_event, session: Omit<CachedSession, "cachedAt">
 ipcMain.handle("session:load", () => loadSessionCache());
 
 ipcMain.handle("session:clear", () => {
+  resetScan();
   resetConnections();
   clearSessionCache();
   return { ok: true };

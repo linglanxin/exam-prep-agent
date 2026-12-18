@@ -20,3 +20,14 @@ it("drains all directory batches and orders mixed Chinese and Arabic chapter num
     "复习/第一章/总结.md", "复习/第2章.md", "复习/第十章.md",
   ]);
 });
+
+import {diffFolder} from "@/lib/materialFiles";
+it("plans only changed and new files, never deleting absent originals",()=>{
+  const scan={root:"课程",skipped:0,files:["a","b","c"].map(id=>({id,digest:id,relativePath:"课程/"+id+".pdf"}))};
+  const sources=["a","b","d"].map(id=>({material_id:id,revision_id:"v1",source:"课程/"+id+".pdf",fingerprint:id==="b"?"old":id}));
+  const {unchanged,rows}=diffFolder(scan,sources,false);
+  expect(unchanged).toBe(1);
+  expect(rows.map(r=>r.kind)).toEqual(["更新","新增","未找到 · 保留原件"]);
+  expect(rows[0].entry?.replace).toEqual({id:"b",revision:"v1"});
+  expect(rows[2].entry).toBeUndefined();
+});

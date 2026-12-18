@@ -3,6 +3,7 @@ const extensions = new Set(ACCEPT_MATERIALS.split(","));
 
 export interface ImportFile {
   file: File;
+  scanId?:string;
   copy?: boolean;
   replace?: { id: string; revision: string };
   relativePath?: string;
@@ -67,4 +68,29 @@ export async function droppedFiles(data: DataTransfer): Promise<ImportFile[]> {
   }
   for (const entry of entries) await visit(entry, "");
   return files;
+}
+
+export interface FolderSource {material_id:string;revision_id:string;source:string;fingerprint:string}
+export interface Scan {root:string;skipped:number;files:{id:string;digest:string;relativePath:string}[]}
+export function diffFolder(scan:Scan,stored:FolderSource[],offline:boolean) {
+  const rows:{name:string;kind:string;entry?:ImportFile}[]=[];
+  let unchanged=0;
+  const seen=new Set<string>();
+  for(const item of scan.files){
+    const name=item.relativePath;
+    seen.add(name);
+    const matches=stored.filter(s=>s.source===name);
+    if(matches.some(s=>s.fingerprint===item.digest)){unchanged++;continue;}
+    if(matches.length>1 || offline&&!/\.(md|markdown|pdf)$/i.test(name)){
+      rows.push({name,kind:matches.length>1?"路径冲突":"离线跳过"});continue;
+    }
+    const old=matches[0];
+    rows.push({name,kind:old?"更新":"新增",entry:{
+      file:new File([],name.split("/").at(-1)!),scanId:item.id,relativePath:name,
+      replace:old?{id:old.material_id,revision:old.revision_id}:undefined,
+    }});
+  }
+  for(const {source} of stored)if(source.startsWith(scan.root+"/")&&!seen.has(source))
+    rows.push({name:source,kind:"未找到 · 保留原件"});
+  return {rows,unchanged,skipped:scan.skipped};
 }

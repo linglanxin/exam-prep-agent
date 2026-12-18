@@ -377,6 +377,16 @@ def patch_library(subject_id: str, payload: LibraryPatch, request: Request) -> d
     return {"updated": library.update(request.app.state.store, subject_id, payload.material_ids, changes)}
 
 
+@router.get("/subjects/{subject_id}/sources")
+def source_manifest(subject_id: str, request: Request):
+    store = request.app.state.store
+    with store._lock:
+        rows = store._conn.execute("""SELECT i.material_id,i.revision_id,i.source,i.fingerprint
+            FROM library_items i JOIN materials m USING(material_id)
+            WHERE m.subject_id=? AND i.trashed=0 AND i.source IS NOT NULL""", (subject_id,))
+        return {"sources":[dict(r) for r in rows if "/" in r["source"]]}
+
+
 @router.get("/library/search")
 def search_library(q: str, request: Request, subject_id: str | None = None,
                    offset: int = Query(0, ge=0), limit: int = Query(80, ge=1, le=80),
