@@ -912,6 +912,24 @@ export function Workspace({ subject, offlineMode, llmSettings, initialJump, onJu
   }
 
   const notes = useNotes(subject.subject_id,scope,materials,localReadOnly,openAt,refreshMaterials);
+  function saveAnswer(message:Message,question:string) {
+    const safe=(text:string)=>text.replaceAll("[[","［［");
+    const lines=["### "+safe(question),"AI 摘录 · "+(useCodex?"Codex":llmSettings?.provider||"API"),
+      message.warningBanner||"",safe(message.content)];
+    notes.append(lines.filter(Boolean).join("\n\n"));
+    for(const source of message.sources||[]) {
+      if(!message.content.includes("["+source.ref_id+"]"))continue;
+      const file=materials.find(m=>m.material_id===source.material_id && m.revision_id===source.revision_id);
+      if(!file || !source.revision_id || source.preview_page_no>file.page_count) {
+        notes.append(source.ref_id+" · "+safe(source.filename)+"（原版本不可用）");
+        continue;
+      }
+      const anchor=isMarkdown(file.filename)?"":"#page="+source.preview_page_no;
+      notes.append(source.ref_id+" · [["+file.filename+anchor+"]]",file);
+    }
+    for(const web of message.webSources||[]) notes.append(safe(web.title+" · "+web.url));
+    notes.setNotice("已添加到当前笔记，请核对后保存。");
+  }
   function collect(m:MaterialItem,marks:import("@/lib/reading").Annotation[]) {
     const sections=marks.map(mark=>{
       const body=[mark.quote,mark.note].filter(Boolean).join("\n").replaceAll("\n","\n> ");
@@ -1541,7 +1559,9 @@ export function Workspace({ subject, offlineMode, llmSettings, initialJump, onJu
                     onCitationClick={source=>handleCitationJump(source,msg.id)}
                   />
 
-                  <div className="flex gap-3 text-xs text-ink-500">
+                  <div className="study-actions flex flex-wrap gap-1 text-xs text-ink-500">
+                    {msg.status==="done" && msg.content && msg.badge!=="web_search_unavailable" &&
+                      <button disabled={localReadOnly || notes.busy} onClick={()=>saveAnswer(msg,messages[index-1]?.content||"问答")}>插入笔记</button>}
                     {msg.content && <button onClick={()=>void navigator.clipboard.writeText(msg.content)}>复制</button>}
                     {msg.status==="done" && msg.badge!=="web_search_unavailable" && !messages[index-1]?.hadImage &&
                       <button disabled={sending} onClick={()=>{

@@ -3,7 +3,8 @@ import { useEffect, useRef, useState } from "react";
 import { api, fetchLocalBinary } from "@/lib/api";
 import { isMarkdown } from "@/lib/materialFiles";
 import type { MaterialItem } from "@/lib/types";
-import { candidates, parseNote, portable, type Index, type Link } from "@/lib/wiki";
+import {MarkdownMath} from "./MarkdownMath";
+import { candidates, renderLinks, parseNote, portable, type Index, type Link } from "@/lib/wiki";
 import { readPreference, savePreference } from "@/lib/reading";
 
 interface Draft { id:string; revision?:string; title:string; body:string; pins: Link[] }
@@ -152,6 +153,9 @@ export function useNotes(sid:string,scope:string,materials:MaterialItem[],offlin
 }
 
 export function NoteDesk({notes:n,active,page}:{notes:ReturnType<typeof useNotes>;active:MaterialItem|null;page:number}) {
+  const editor=useRef<HTMLTextAreaElement>(null);
+  const [cursor,setCursor]=useState(0);
+  const [preview,setPreview]=useState(false);
   const [onlyPage,setOnlyPage]=useState(false);
   const [mentions,setMentions]=useState<{file:MaterialItem;snippet:string}[]>([]);
   const [searched,setSearched]=useState(false);
@@ -200,15 +204,31 @@ export function NoteDesk({notes:n,active,page}:{notes:ReturnType<typeof useNotes
     return headings.filter(h=>h===l.anchor).length!==1;
   });
   const choices=n.choice ? candidates(n.choice.link.label,{},materials) : [];
-  const partial=/\[\[([^\]\n]*)$/.exec(draft.body)?.[1];
+  const partial=/\[\[([^\[\]\n]*)$/.exec(draft.body.slice(0,cursor))?.[1];
   const [filter,heading] = (partial ?? "").split("#");
-  function insert(m:MaterialItem,anchor="") {
-    const body=draft.body.slice(0,draft.body.lastIndexOf("[["))+"[["+m.filename+(anchor?"#"+anchor:"")+"]]";
+  function replace(start:number,end:number,text:string,target?:MaterialItem) {
+    const body=draft.body.slice(0,start)+text+draft.body.slice(end);
     const pins=parseNote(body,n.source,materials,draft.pins).links;
-    const last=pins.at(-1);
-    if (last) last.target=m.material_id;
+    const inserted=pins.find(l=>l.offset===start);
+    if (target && inserted) inserted.target=target.material_id;
     n.change({...draft,body,pins});
+    const next=start+text.length;
+    setCursor(next);
+    requestAnimationFrame(()=>{editor.current?.focus();editor.current?.setSelectionRange(next,next);});
   }
+  function insert(m:MaterialItem,anchor="") {
+    if(partial===undefined)return;
+    const end=cursor+(draft.body.startsWith("]]",cursor)?2:0);
+    replace(cursor-partial.length-2,end,"[["+m.filename+(anchor?"#"+anchor:"")+"]]",m);
+  }
+  function format(left:string,right="") {
+    const el=editor.current;
+    if(!el)return;
+    const {selectionStart:start,selectionEnd:end}=el;
+    replace(start,end,left+draft.body.slice(start,end)+right);
+    if(right)requestAnimationFrame(()=>el.setSelectionRange(start+left.length,end+left.length));
+  }
+  const rendered=preview?parseNote(draft.body,n.source,materials,draft.pins):null;
   function exportNote() {
     const links=parseNote(draft.body,n.source,materials,draft.pins).links;
     const {result,unresolved}=portable(draft.body,links,materials);
@@ -232,15 +252,31 @@ export function NoteDesk({notes:n,active,page}:{notes:ReturnType<typeof useNotes
       </div>
       <input className="input" placeholder="笔记标题" disabled={offline} value={draft.title} maxLength={230}
         onChange={e=>n.change({...draft,title:e.target.value})} />
-      <textarea className="min-h-40 flex-1 resize-none rounded-lg border border-line bg-paper p-3 leading-7 outline-none focus:border-clay-500"
+      <div className="flex flex-wrap gap-1" aria-label="笔记格式">
+        <button disabled={offline} onClick={()=>format("## ")}>标题</button>
+        <button disabled={offline} onClick={()=>format("**","**")}>加粗</button>
+        <button disabled={offline} onClick={()=>format("- ")}>列表</button>
+        <button disabled={offline} onClick={()=>format("$","$")}>公式</button>
+        <button disabled={offline} onClick={()=>format("[[")}>双链</button>
+        <button aria-pressed={preview} onClick={()=>setPreview(!preview)}>{preview?"收起预览":"实时预览"}</button>
+      </div>
+      <textarea ref={editor} onSelect={e=>setCursor(e.currentTarget.selectionStart)} className="min-h-40 flex-1 resize-none rounded-lg border border-line bg-paper p-3 leading-7 outline-none focus:border-clay-500"
         placeholder="使用 Markdown，输入 [[ 链接资料" value={draft.body} readOnly={offline}
-        onChange={e=>n.change({...draft,body:e.target.value})} />
+        onChange={e=>{setCursor(e.target.selectionStart);n.change({...draft,body:e.target.value});}} />
       {partial!==undefined && <div className="max-h-32 overflow-auto bg-raised p-2 text-xs">
-        {materials.filter(m=>m.filename.toLowerCase().includes(filter.toLowerCase())).slice(0,20).map(m=>
+        {materials.filter(m=>[name(m),m.filename,m.folder||""].some(v=>v.toLowerCase().includes(filter.toLowerCase()))).map(m=>
           heading===undefined ? <button className="block py-1" key={m.material_id} onClick={()=>insert(m)}>{m.folder} / {m.filename}</button>
           : n.indexes.find(i=>i.material_id===m.material_id)?.headings.filter(h=>h.includes(heading)).map((h,i)=>
             <button key={m.material_id+i} className="block" onClick={()=>insert(m,h)}>{m.filename} · {h}</button>))}
       </div>}
+      {rendered && <section aria-label="笔记预览" className="min-h-32 flex-1 overflow-auto rounded-lg border border-line bg-raised p-3">
+        <MarkdownMath content={renderLinks(draft.body,rendered.links)} documentMode className="note-reader"
+          onWiki={offset=>{
+            const link=rendered.links.find(l=>l.offset===offset);
+            if(link?.target) n.follow({...rendered,material_id:draft.id,revision_id:draft.revision||"",editable:true},link);
+            else n.setNotice("请先保存笔记并在关联栏确认链接目标");
+          }}/>
+      </section>}
       <div className="flex flex-wrap items-center gap-2 text-xs">
         <button className="btn-primary btn-sm" disabled={n.busy || offline || !draft.title.trim()} onClick={()=>void n.save()}>保存笔记</button>
         {n.blocked && <button disabled={n.busy || offline} onClick={()=>void n.save(true)}>另存副本</button>}

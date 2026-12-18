@@ -180,6 +180,15 @@ describe("Verification Gate 4 — Desktop Frontend Automated Suite", () => {
     await waitFor(()=>expect(requests()).toHaveLength(4));
     expect(requests()[3].page).toBe(1);
     expect(requests()[3].history).toHaveLength(1);
+    fireEvent.click(screen.getAllByText("插入笔记")[0]);
+    const editor=screen.getByPlaceholderText(/使用 Markdown/) as HTMLTextAreaElement;
+    expect(editor.value).toContain("快速排序复杂度");
+    fireEvent.change(editor,{target:{value:"前文[[后文",selectionStart:4,selectionEnd:4}});
+    fireEvent.click(await screen.findByText(/^[/] .*pptx$/i));
+    expect(editor.value).toBe("前文[[第05章_内部排序.pptx]]后文");
+    fireEvent.click(screen.getByText("实时预览"));
+    expect(screen.getByLabelText("笔记预览")).toHaveTextContent("后文");
+    expect(screen.getByTestId("pdf-preview-pane")).toBeInTheDocument();
   });
 
   it("isolates Codex history and does not fall back to the configured API",async()=>{
