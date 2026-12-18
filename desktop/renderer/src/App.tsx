@@ -230,7 +230,7 @@ export function App() {
             <div className="relative grid h-7 w-7 place-items-center rounded-full bg-clay-100 text-xs font-semibold text-clay-700">
               {userInitial}
               <span
-                title={offlineMode ? "离线只读模式" : "云端已连接"}
+                title={offlineMode ? "离线学习模式" : "云端已连接"}
                 className={`absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full ring-2 ring-paper ${
                   offlineMode ? "bg-ochre-500" : "bg-sage-500"
                 }`}
@@ -270,7 +270,7 @@ export function App() {
           />
         )}
         {page === "workspace" && activeSubject && (
-          <Workspace readerId={session.user.user_id} key={JSON.stringify([session.user.user_id,activeSubject.subject_id,llmSettings?.provider,llmSettings?.base_url,llmSettings?.reasoning_model])} initialJump={jump} onJumpHandled={() => setJump(undefined)} subject={activeSubject} offlineMode={offlineMode} llmSettings={llmSettings} />
+          <Workspace readerId={session.user.user_id} key={JSON.stringify([session.user.user_id,activeSubject.subject_id,llmSettings?.source_id,llmSettings?.provider,llmSettings?.base_url,llmSettings?.reasoning_model])} initialJump={jump} onJumpHandled={() => setJump(undefined)} subject={activeSubject} offlineMode={offlineMode} llmSettings={llmSettings} />
         )}
         {page === "quiz" && activeSubject && (
           <Quiz

@@ -15,6 +15,7 @@ from app.db.local_store import LocalStore, new_id
 from app.db.snapshots import digest
 from app.services.archive_importer import safe_extract_zip
 from app.services.converter import PreviewConverter
+from app.core.material_organization import local_category
 from app.services.embedding_client import EmbeddingClient
 from app.services.llm_router import VALID_CATEGORIES, LLMRouter
 from app.services.parser_classifier import chunk_pages, extract_pages_text
@@ -61,6 +62,7 @@ class IngestionPipeline:
         cleanup_dir: Path,
         folders: tuple[str, ...] | None = None,
         source: str | None = None,
+        local_only: bool = False,
         import_mode: str = "auto",
         replace_id: str | None = None,
         expected_revision: str | None = None,
@@ -110,7 +112,7 @@ class IngestionPipeline:
                     mid = self._ingest_file(
                         task_id=task_id, subject_id=subject_id, src_path=path, orig_name=name,
                         folders=hints, chapter_id=chapter_id, category_override=category_override,
-                        cloud_auth_token=cloud_auth_token,
+                        cloud_auth_token=None if local_only else cloud_auth_token, local_only=local_only,
                     )
                     if import_mode == "revision":
                         try:
@@ -194,6 +196,7 @@ class IngestionPipeline:
         chapter_id: str | None,
         category_override: str | None,
         cloud_auth_token: str | None = None,
+        local_only: bool = False,
     ) -> str:
         raw_dir = self.store.data_dir / "subjects" / subject_id / "raw"
         preview_dir = self.store.data_dir / "subjects" / subject_id / "previews"
@@ -228,12 +231,15 @@ class IngestionPipeline:
                 preview_error = exc.message
                 page_count = 0
             self.store.update_task(task_id, status="running", progress_pct=55, stage="parsing_text")
-            pages = extract_pages_text(raw_abs, preview_abs, self.llm_router)
+            pages = extract_pages_text(raw_abs, preview_abs, None if local_only else self.llm_router)
 
         sample_text = "\n".join(str(p["text"])[:1500] for p in pages[:3])[:1500]
         self.store.update_task(task_id, status="running", progress_pct=70, stage="classifying")
         chapters = self.store.list_chapters(subject_id)
-        inferred_cat, inferred_ch = self.llm_router.classify_material(orig_name, sample_text, chapters)
+        if local_only:
+            inferred_cat, inferred_ch = local_category(orig_name, sample_text), None
+        else:
+            inferred_cat, inferred_ch = self.llm_router.classify_material(orig_name, sample_text, chapters)
         final_cat = inferred_cat
         final_ch = chapter_id or inferred_ch
         if folders is not None:
@@ -267,7 +273,7 @@ class IngestionPipeline:
         chunks = chunk_pages(pages)
         if chunks:
             self.store.update_task(task_id, status="running", progress_pct=82, stage="embedding_chunks")
-            embeddings = self._try_embed([c["content"] for c in chunks], cloud_auth_token=cloud_auth_token)
+            embeddings = None if local_only else self._try_embed([c["content"] for c in chunks], cloud_auth_token=cloud_auth_token)
             self.store.insert_chunks(
                 subject_id=subject_id,
                 material_id=material_id,
@@ -276,7 +282,7 @@ class IngestionPipeline:
                 embeddings=embeddings,
             )
 
-        if not markdown and final_cat == "exam_paper" and preview_status == "ready" and preview_abs.exists():
+        if not local_only and not markdown and final_cat == "exam_paper" and preview_status == "ready" and preview_abs.exists():
             self.store.update_task(task_id, status="running", progress_pct=92, stage="splitting_questions")
             self.question_splitter.process_exam_material(
                 subject_id=subject_id,

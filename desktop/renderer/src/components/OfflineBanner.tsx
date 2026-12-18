@@ -13,9 +13,9 @@ export function OfflineBanner({ onRetryOnline }: OfflineBannerProps) {
       <div className="flex min-w-0 items-center gap-2.5">
         <WifiOff className="h-4 w-4 shrink-0 text-ochre-400" />
         <span className="truncate">
-          <strong className="font-semibold text-ochre-200">离线只读模式（7 天本地登录缓存有效）：</strong>
+          <strong className="font-semibold text-ochre-200">离线学习模式（7 天本地登录缓存有效）</strong>
           <span className="text-paper/90">
-            可正常翻看本地 PDF 课件、做客观题本地判分并查看已缓存解析；新文件上传与 AI 联网答疑已暂停。
+            可整理资料、写笔记、添加批注和书签。联网答疑已暂停。
           </span>
         </span>
       </div>

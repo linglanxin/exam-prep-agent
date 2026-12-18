@@ -240,6 +240,7 @@ async def upload_material(
     chapter_id: str | None = Form(default=None),
     category: str | None = Form(default=None),
     relative_path: str | None = Form(default=None),
+    local_only: bool = Form(False),
     import_mode: Literal["auto", "review", "copy", "revision"] = Form(default="auto"),
     replace_id: str | None = Form(default=None),
     expected_revision: str | None = Form(default=None),
@@ -249,6 +250,8 @@ async def upload_material(
         raise AppError(404, "NOT_FOUND", "学科不存在")
 
     orig_name = Path(file.filename or "upload.bin").name
+    if local_only and Path(orig_name).suffix.lower() not in {".pdf", *MARKDOWN_EXTENSIONS}:
+        raise AppError(400, "INVALID_REQUEST", "离线导入仅支持 PDF 和 Markdown")
     folders = folder_hints(relative_path, orig_name)
     if import_mode == "revision" and (not replace_id or not expected_revision or orig_name.lower().endswith(".zip")):
         raise AppError(400, "INVALID_REQUEST", "更新版本需要指定原资料和版本，不支持整包替换")
@@ -286,6 +289,7 @@ async def upload_material(
         original_filename=orig_name,
         folders=folders,
         source=(relative_path or orig_name).replace(chr(92), "/"),
+        local_only=local_only,
         import_mode=import_mode,
         replace_id=replace_id,
         expected_revision=expected_revision,

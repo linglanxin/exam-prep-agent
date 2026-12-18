@@ -235,7 +235,7 @@ describe("Verification Gate 4 — Desktop Frontend Automated Suite", () => {
     expect(fetchMock.mock.calls.some(([url])=>String(url).includes("/chat"))).toBe(false);
   });
 
-  it("3. Network outage auto-enters 7-day offline read-only mode with local PDF and cached quiz review", async () => {
+  it("3. Network outage auto-enters 7-day offline study mode with local PDF and cached quiz review", async () => {
     const cachedSession = {
       accessToken: "cached-jwt-token",
       expiresAt: "2026-12-08T00:00:00Z",
@@ -331,10 +331,11 @@ describe("Verification Gate 4 — Desktop Frontend Automated Suite", () => {
     // Offline banner renders automatically
     await waitFor(() => expect(screen.getByTestId("offline-banner")).toBeInTheDocument());
 
-    // Enter subject -> local PDF preview renders while upload input is disabled
+    // Enter subject -> local PDF preview renders while local-only import is enabled
     fireEvent.click(await screen.findByText("操作系统"));
     await waitFor(() => expect(screen.getByTestId("pdf-preview-pane")).toBeInTheDocument());
-    expect(screen.getByTestId("upload-material-input")).toBeDisabled();
+    expect(screen.getByTestId("upload-material-input")).toBeEnabled();
+    expect(screen.getByTestId("upload-material-input")).toHaveAttribute("accept",".pdf,.md,.markdown");
 
     // Switch to Quiz -> default hides answer, clicking reveal_cached displays cached explanation offline
     fireEvent.click(screen.getByText("防剧透刷题"));

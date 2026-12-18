@@ -12,14 +12,14 @@ from app.core.material_organization import MARKDOWN_EXTENSIONS
 from app.services.llm_router import LLMRouter
 
 
-def _extract_pdf_pages_text(pdf_path: Path, llm_router: LLMRouter) -> list[dict[str, Any]]:
+def _extract_pdf_pages_text(pdf_path: Path, llm_router: LLMRouter | None) -> list[dict[str, Any]]:
     pages: list[dict[str, Any]] = []
     reader = PdfReader(str(pdf_path))
     pdf_doc = None
     try:
         for page_no, page in enumerate(reader.pages, start=1):
             txt = (page.extract_text() or "").strip()
-            if not txt:
+            if not txt and llm_router is not None:
                 if pdf_doc is None:
                     pdf_doc = pdfium.PdfDocument(str(pdf_path))
                 if page_no - 1 < len(pdf_doc):
@@ -38,7 +38,7 @@ def _extract_pdf_pages_text(pdf_path: Path, llm_router: LLMRouter) -> list[dict[
 def extract_pages_text(
     source_path: Path,
     preview_pdf_path: Path,
-    llm_router: LLMRouter,
+    llm_router: LLMRouter | None,
 ) -> list[dict[str, Any]]:
     """Extract per-page text aligned to 1-based preview_page_no across Office, PDF, and image files."""
     ext = source_path.suffix.lower()
@@ -100,7 +100,7 @@ def extract_pages_text(
         return _extract_pdf_pages_text(source_path, llm_router)
 
     if ext in (".png", ".jpg", ".jpeg"):
-        ocr_text = llm_router.ocr_image(source_path.read_bytes()).strip()
+        ocr_text = llm_router.ocr_image(source_path.read_bytes()).strip() if llm_router else ""
         return [{"preview_page_no": 1, "text": ocr_text or f"[图片资料] {source_path.name}"}]
 
     return [{"preview_page_no": 1, "text": source_path.stem}]

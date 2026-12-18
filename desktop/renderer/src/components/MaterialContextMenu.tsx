@@ -22,7 +22,7 @@ interface MaterialContextMenuProps {
   onOpenRaw: (material: MaterialItem) => void;
   onChangeCategory: (material: MaterialItem, category: MaterialCategory) => void;
   onChangeChapter?: (material: MaterialItem, chapterId: string | null) => void;
-  onRegeneratePreview: (material: MaterialItem) => void;
+  onRegeneratePreview?: (material: MaterialItem) => void;
   onRequestDelete: (material: MaterialItem) => void;
 }
 
@@ -251,9 +251,10 @@ export function MaterialContextMenu({
         <button
           type="button"
           role="menuitem"
+          disabled={!onRegeneratePreview}
           data-testid="ctx-regenerate-preview"
           onClick={() => {
-            onRegeneratePreview(material);
+            onRegeneratePreview?.(material);
             onClose();
           }}
           className="flex h-8 w-full items-center gap-2 px-3 text-left text-ink-700 transition hover:bg-sunken hover:text-ink-900"

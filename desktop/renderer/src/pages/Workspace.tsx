@@ -201,6 +201,7 @@ function renderBadgeIcon(kind: "local" | "web_verified" | "web_search" | "model"
 }
 
 export function Workspace({ subject, offlineMode, llmSettings, initialJump, onJumpHandled, readerId }: WorkspaceProps) {
+  const localReadOnly = offlineMode && !readerId;
   const scope = "reading:" + JSON.stringify([readerId, subject.subject_id]);
   const [sideId, setSideId] = useState("");
   const [sidePage, setSidePage] = useState(1);
@@ -253,8 +254,8 @@ export function Workspace({ subject, offlineMode, llmSettings, initialJump, onJu
     return ()=>{active=false;};
   },[offlineMode]);
   const apiTutor=useTutorControls(scope+":sessions:"+(llmSettings?.source_id || llmSettings?.provider || "unknown"),
-    activeMaterial,previewPage,materials,selected);
-  const codexTutor=useTutorControls(scope+":sessions:codex-cli",activeMaterial,previewPage,materials,selected);
+    activeMaterial,previewPage,materials,selected,readerId,subject.subject_id);
+  const codexTutor=useTutorControls(scope+":sessions:codex-cli",activeMaterial,previewPage,materials,selected,readerId,subject.subject_id);
   const tutor=useCodex?codexTutor:apiTutor;
   const {setMessages}=tutor;
   const messages=tutor.current.messages;
@@ -308,7 +309,7 @@ export function Workspace({ subject, offlineMode, llmSettings, initialJump, onJu
     const id = activeMaterial.material_id;
     const key = readerKey(scope, activeMaterial);
     savePreference(key + ":page", previewPage);
-    if (!offlineMode && !readerUnavailable.current) persistReading(readerId,activeMaterial,{page:previewPage,bookmarks:readPreference(key + ":bookmarks",[])},
+    if (!localReadOnly && !readerUnavailable.current) persistReading(readerId,activeMaterial,{page:previewPage,bookmarks:readPreference(key + ":bookmarks",[])},
       () => setErrorBanner("阅读进度仅保存在本机缓存，未写入资料库。"));
     savePreference(scope + ":recent", [id, ...recentIds(scope).filter(old => old !== id)].slice(0, 30));
   }, [activeMaterial, previewPage, scope]);
@@ -449,7 +450,7 @@ export function Workspace({ subject, offlineMode, llmSettings, initialJump, onJu
         }
 
         try {
-          const started = await api.uploadMaterial(subject.subject_id, file, undefined, undefined, relativePath, entry.copy, entry.replace);
+          const started = await api.uploadMaterial(subject.subject_id, file, undefined, undefined, relativePath, entry.copy, entry.replace, offlineMode);
           setTask(started);
           const finalTask = await pollTaskUntilDone(started.task_id);
           if (!finalTask) {
@@ -501,15 +502,16 @@ export function Workspace({ subject, offlineMode, llmSettings, initialJump, onJu
   }
 
   function enqueueFilesUpload(entries: ImportFile[]) {
-    if (offlineMode) return;
-    const { usable: files, skipped } = prepareFiles(entries);
+    if (localReadOnly) return;
+    const eligible = offlineMode ? entries.filter(e=>/\.(pdf|md|markdown)$/i.test(e.file.name)) : entries;
+    const { usable: files, skipped } = prepareFiles(eligible);
     if (!files.length) {
       setImportSummary("没有可导入的资料，请检查文件格式");
       return;
     }
     setImportSummary("");
     setTask(null);
-    skippedRef.current += skipped;
+    skippedRef.current += skipped + entries.length - eligible.length;
     setErrorBanner(null);
     uploadQueueRef.current.push(...files);
     if (uploadWorkerRunningRef.current) {
@@ -537,7 +539,7 @@ export function Workspace({ subject, offlineMode, llmSettings, initialJump, onJu
   async function handleDrop(e: DragEvent<HTMLDivElement>) {
     e.preventDefault();
     setIsDragging(false);
-    if (offlineMode) return;
+    if (localReadOnly) return;
     try {
       enqueueFilesUpload(await droppedFiles(e.dataTransfer));
     } catch {
@@ -720,7 +722,7 @@ export function Workspace({ subject, offlineMode, llmSettings, initialJump, onJu
 
   const [attachment,setAttachment]=useState("");
   const fileSequence=useRef(0);
-  const canOnlineChat = !offlineMode && (useCodex?codexReady:!!llmSettings?.has_api_key);
+  const canOnlineChat = tutor.ready && !offlineMode && (useCodex?codexReady:!!llmSettings?.has_api_key);
   const packSequence=useRef(0);
   function resetConversation() {
     setFollow(undefined);
@@ -907,7 +909,7 @@ export function Workspace({ subject, offlineMode, llmSettings, initialJump, onJu
     });
   }
 
-  const notes = useNotes(subject.subject_id,scope,materials,offlineMode,openAt,refreshMaterials);
+  const notes = useNotes(subject.subject_id,scope,materials,localReadOnly,openAt,refreshMaterials);
   function excerpt(m:MaterialItem,page:number,quote:string) {
     const source = "[["+m.filename+"#page="+page+"]]";
     notes.append((quote ? "> "+quote.replaceAll("\n","\n> ")+"\n\n" : "")+source,m);
@@ -915,7 +917,7 @@ export function Workspace({ subject, offlineMode, llmSettings, initialJump, onJu
   }
   const side = materials.find(m => m.material_id === sideId && m.material_id !== activeMaterial?.material_id);
   function persist(m: MaterialItem, patch: {page?:number; zoom?:number; bookmarks?:number[]}) {
-    if (!offlineMode && !readerUnavailable.current) persistReading(readerId,m,patch,()=>setErrorBanner("阅读状态未写入资料库"));
+    if (!localReadOnly && !readerUnavailable.current) persistReading(readerId,m,patch,()=>setErrorBanner("阅读状态未写入资料库"));
   }
 
   return (
@@ -962,12 +964,12 @@ export function Workspace({ subject, offlineMode, llmSettings, initialJump, onJu
                 data-testid="upload-dropzone"
                 onDragOver={(e) => {
                   e.preventDefault();
-                  if (!offlineMode) setIsDragging(true);
+                  if (!localReadOnly) setIsDragging(true);
                 }}
                 onDragLeave={() => setIsDragging(false)}
                 onDrop={handleDrop}
                 className={`rounded-lg border border-dashed p-2 text-center text-xs transition ${
-                  offlineMode
+                  localReadOnly
                     ? "border-line bg-sunken/60 text-ink-400"
                     : isDragging
                     ? "border-clay-400 bg-clay-50 text-clay-700"
@@ -975,22 +977,22 @@ export function Workspace({ subject, offlineMode, llmSettings, initialJump, onJu
                 }`}
               >
                 <div className="flex flex-wrap justify-center gap-1.5">
-                  <button type="button" disabled={offlineMode} className="btn-primary btn-sm flex-1 whitespace-nowrap !px-1 !text-xs"
+                  <button type="button" disabled={localReadOnly} className="btn-primary btn-sm flex-1 whitespace-nowrap !px-1 !text-xs"
                     onClick={() => folderInput.current?.click()}>
                     <FolderOpen size={15} /> 导入文件夹
                   </button>
-                  <button type="button" disabled={offlineMode} className="btn-secondary btn-sm flex-1 whitespace-nowrap !px-1 !text-xs"
+                  <button type="button" disabled={localReadOnly} className="btn-secondary btn-sm flex-1 whitespace-nowrap !px-1 !text-xs"
                     onClick={() => fileInput.current?.click()}>
                     <UploadCloud size={15} /> 选文件
                   </button>
                 </div>
-                <input ref={fileInput} type="file" multiple accept={ACCEPT_MATERIALS} disabled={offlineMode}
+                <input ref={fileInput} type="file" multiple accept={offlineMode ? ".pdf,.md,.markdown" : ACCEPT_MATERIALS} disabled={localReadOnly}
                   data-testid="upload-material-input" className="hidden" onChange={handleSelection} />
-                <input ref={folderInput} type="file" multiple {...{ webkitdirectory: "" }} disabled={offlineMode}
+                <input ref={folderInput} type="file" multiple {...{ webkitdirectory: "" }} disabled={localReadOnly}
                   data-testid="upload-folder-input" className="hidden" onChange={handleSelection} />
                 <p className="mt-2 text-[11px] leading-5">
-                  {offlineMode ? "离线模式禁止上传" : "拖入文件夹，自动创建章节并分类"}
-                  <br />MD · PDF · PPT · Word · 图片 · ZIP
+                  {offlineMode ? "离线仅导入 PDF 和 Markdown，不调用云服务" : "拖入文件夹，自动创建章节并分类"}
+                  {!offlineMode && <><br />MD · PDF · PPT · Word · 图片 · ZIP</>}
                 </p>
               </div>
               {batchProgress && uploadQueueRef.current.length > 0 && <button className="text-xs text-clay-700"
@@ -1004,14 +1006,14 @@ export function Workspace({ subject, offlineMode, llmSettings, initialJump, onJu
                   return <div key={i} className="border-t border-line pt-1">
                     <p className="break-all">{entry.relativePath || entry.file.name} · {reason}</p>
                     <div className="flex flex-wrap gap-2 text-clay-700">
-                      {reason === "同路径内容已变" && existing?.revision_id && <button disabled={offlineMode}
+                      {reason === "同路径内容已变" && existing?.revision_id && <button disabled={localReadOnly}
                         title="旧版和旧题目将移入回收站" onClick={() => {
                           if (!existing.revision_id || !window.confirm("更新此资料？旧版及其关联题目将移入回收站，可作为独立副本恢复。")) return;
                           remove();
                           enqueueFilesUpload([{ ...entry, replace: { id: existing.material_id, revision: existing.revision_id } }]);
                         }}>更新版本</button>}
                       {existing && <button onClick={() => handleOpenPreview(existing)}>查看已有</button>}
-                      <button disabled={offlineMode} onClick={() => { remove(); enqueueFilesUpload([{ ...entry, copy: !!mid }]); }}>
+                      <button disabled={localReadOnly} onClick={() => { remove(); enqueueFilesUpload([{ ...entry, copy: !!mid }]); }}>
                         {mid ? "另存副本" : "重试"}</button>
                       <button onClick={remove}>跳过</button>
                     </div>
@@ -1172,7 +1174,7 @@ export function Workspace({ subject, offlineMode, llmSettings, initialJump, onJu
               <input type="search" className="input mb-1 w-full !py-1 !text-xs" placeholder="筛选文件名或标签"
                 aria-label="筛选文件名或标签" value={filter} onChange={e => { setFilter(e.target.value); setSelected([]); }} />
               <LibraryTools sid={subject.subject_id} materials={materials} selected={selected} setSelected={setSelected}
-                folder={folder} setFolder={setFolder} starred={starred} setStarred={setStarred} offline={offlineMode}
+                folder={folder} setFolder={setFolder} starred={starred} setStarred={setStarred} offline={localReadOnly}
                 refresh={refreshMaterials} report={setErrorBanner} />
             </>}
             {!materialSectionCollapsed && (groupedCategories.length === 0 ? (
@@ -1231,7 +1233,7 @@ export function Workspace({ subject, offlineMode, llmSettings, initialJump, onJu
                               <li
                                 key={m.material_id}
                                 data-testid={`material-item-${m.material_id}`}
-                                draggable={!offlineMode}
+                                draggable={!localReadOnly}
                                 onDragStart={e => {
                                   e.dataTransfer.effectAllowed = "move";
                                   e.dataTransfer.setData("application/x-study-material", m.material_id);
@@ -1249,7 +1251,7 @@ export function Workspace({ subject, offlineMode, llmSettings, initialJump, onJu
                                 }`}
                               >
                                 <div className="flex min-w-0 items-center gap-1.5">
-                                  {!offlineMode && <input type="checkbox" aria-label={"选择 " + m.filename}
+                                  {!localReadOnly && <input type="checkbox" aria-label={"选择 " + m.filename}
                                     checked={selected.includes(m.material_id)} onClick={e => e.stopPropagation()}
                                     onDoubleClick={e => e.stopPropagation()} onChange={e => setSelected(e.target.checked
                                       ? [...selected, m.material_id] : selected.filter(id => id !== m.material_id))} />}
@@ -1322,7 +1324,7 @@ export function Workspace({ subject, offlineMode, llmSettings, initialJump, onJu
         className="reader flex min-w-0 shrink-0 flex-col"
       >
         {activeMaterial && <ReadingTabs scope={scope} materials={materials} active={activeMaterial}
-          offline={offlineMode} onMarks={bookmarks => persist(activeMaterial,{bookmarks})}
+          offline={localReadOnly} onMarks={bookmarks => persist(activeMaterial,{bookmarks})}
           page={previewPage} back={history.length ? goBack : undefined} open={openAt}
           focus={focus} toggleFocus={() => setFocus(value => !value)} />}
         {activeMaterial && materials.length > 1 && <div className="flex items-center gap-2 border-b border-line bg-paper px-2 py-1 text-xs">
@@ -1359,7 +1361,7 @@ export function Workspace({ subject, offlineMode, llmSettings, initialJump, onJu
           <PdfPreviewPane
             storageKey={activeMaterial ? readerKey(scope, activeMaterial) : undefined}
             key={activeMaterial?.revision_id}
-            reader={readerId} offline={offlineMode}
+            reader={readerId} offline={localReadOnly}
             onExcerpt={quote=>activeMaterial && excerpt(activeMaterial,previewPage,quote)}
             onZoom={zoom => activeMaterial && persist(activeMaterial,{zoom})}
             material={activeMaterial}
@@ -1377,7 +1379,7 @@ export function Workspace({ subject, offlineMode, llmSettings, initialJump, onJu
           {isMarkdown(side.filename) ?
             <MarkdownPreviewPane index={notes.indexes.find(i=>i.material_id===side.material_id)} follow={notes.follow} storageKey={readerKey(scope,side)} material={side} onOpenRaw={()=>void handleOpenRawFile(side)} /> :
             <PdfPreviewPane storageKey={readerKey(scope,side)} material={side} targetPage={sidePage}
-              reader={readerId} offline={offlineMode} onExcerpt={quote=>excerpt(side,sidePage,quote)} onZoom={zoom => persist(side,{zoom})}
+              reader={readerId} offline={localReadOnly} onExcerpt={quote=>excerpt(side,sidePage,quote)} onZoom={zoom => persist(side,{zoom})}
               onPageChange={page => {
                 setSidePage(page);
                 savePreference(readerKey(scope,side)+":page",page);
@@ -1454,7 +1456,7 @@ export function Workspace({ subject, offlineMode, llmSettings, initialJump, onJu
                   <option disabled={!codexReady} value="codex">Codex CLI · ChatGPT 额度</option>
                 </select>
               </div>}
-              {!follow && <TutorControls t={tutor} busy={sending} reset={resetConversation}
+              {!follow && <TutorControls t={tutor} busy={sending || !tutor.ready} reset={resetConversation}
                 model={useCodex?"Codex · 仅文字":llmSettings?.has_api_key ? llmSettings.provider+" · "+llmSettings.reasoning_model : "模式 B · 无 Key"} />}
             </div>
           </div>
@@ -1711,7 +1713,7 @@ export function Workspace({ subject, offlineMode, llmSettings, initialJump, onJu
           onOpenRaw={(m) => void handleOpenRawFile(m)}
           onChangeCategory={(m, cat) => void handleCategoryChange(m.material_id, cat)}
           onChangeChapter={(m, cid) => void handleChapterAssign(m.material_id, cid)}
-          onRegeneratePreview={(m) => void handleRegeneratePreview(m)}
+          onRegeneratePreview={offlineMode ? undefined : (m) => void handleRegeneratePreview(m)}
           onRequestDelete={(m) => setDeleteTarget(m)}
         />
       )}

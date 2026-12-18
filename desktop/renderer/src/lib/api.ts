@@ -326,6 +326,12 @@ export const api = {
     localRequest<import("./reading").Annotation>(`/local/materials/${mid}/annotations`, {method:"POST", body: JSON.stringify(data)}),
   removeAnnotation: (mid: string, id: string, params: string) =>
     localRequest(`/local/materials/${mid}/annotations/${id}?${params}`, {method:"DELETE"}),
+  conversations: (sid:string,reader:string,source:string) =>
+    localRequest<{version:number;sessions:unknown[]}>(`/local/subjects/${sid}/conversations?${new URLSearchParams({reader,source})}`),
+  saveConversations: (sid:string,reader:string,source:string,version:number,sessions:unknown[]) =>
+    localRequest<{version:number}>(`/local/subjects/${sid}/conversations`,{
+      method:"PUT",body:JSON.stringify({reader,source,version,sessions})
+    }),
   searchLibrary: (query: string, subjectId?: string, offset = 0, pages = false) => {
     const params = new URLSearchParams({ q: query, offset: String(offset), pages: String(pages) });
     if (subjectId) params.set("subject_id", subjectId);
@@ -337,7 +343,7 @@ export const api = {
     localRequest<{ updated: number }>(`/local/subjects/${subjectId}/library`, {
       method: "PATCH", body: JSON.stringify({ material_ids: ids, ...changes }),
     }),
-  uploadMaterial: (subjectId: string, file: File, chapterId?: string, category?: MaterialCategory, relativePath?: string, copy = false, replace?: { id: string; revision: string }) => {
+  uploadMaterial: (subjectId: string, file: File, chapterId?: string, category?: MaterialCategory, relativePath?: string, copy = false, replace?: { id: string; revision: string }, localOnly = false) => {
     const form = new FormData();
     form.append("file", file);
     if (chapterId) form.append("chapter_id", chapterId);
@@ -346,6 +352,7 @@ export const api = {
       form.append("replace_id", replace.id);
       form.append("expected_revision", replace.revision);
     }
+    if (localOnly) form.append("local_only","true");
     if (relativePath) form.append("relative_path", relativePath);
     if (category) form.append("category", category);
     return localRequest<LocalTaskStatus>(`/local/subjects/${subjectId}/materials`, {

@@ -1,0 +1,57 @@
+import io
+import json
+import sqlite3
+from contextlib import closing
+
+from pypdf import PdfWriter
+
+from app.core.crypto import SecretBox
+from app.db.snapshots import restore, snapshot
+from tests.test_folder_markdown import upload
+from tests.test_gate2_local_agent import _create_test_client
+
+
+def test_conversations_are_scoped_versioned_and_recoverable(tmp_path):
+    client, root, headers = _create_test_client(tmp_path)
+    with client:
+        store = client.app.state.store
+        sid = store.create_subject("算法")["subject_id"]
+        path = f"/local/subjects/{sid}/conversations"
+        params = dict(reader="u1", source="codex-cli")
+        sessions = [dict(id="id", name="算法", messages=[dict(role="user", content="银行家算法")])]
+        payload = dict(**params, sessions=sessions, version=0)
+        assert client.get(path, params=params).status_code == 401
+        assert client.put(path, headers=headers, json=payload).json()["version"] == 1
+        assert client.put(path, headers=headers, json=payload).status_code == 409
+        assert client.get(path, headers=headers, params=params).json()["sessions"] == sessions
+        for override in [dict(reader="u2"), dict(source="api")]:
+            assert client.get(path, headers=headers, params={**params, **override}).json()["sessions"] == []
+        dest = tmp_path / "restored"
+        restore(snapshot(root, store._conn), dest)
+        with closing(sqlite3.connect(dest / "local_agent.db")) as db:
+            cipher = db.execute("SELECT ciphertext FROM tutor_sessions").fetchone()[0]
+            assert "银行家算法" not in cipher
+            assert json.loads(SecretBox(dest).decrypt(cipher)) == sessions
+
+
+def test_offline_import_skips_remote_work(tmp_path, monkeypatch):
+    calls = []
+    def forbidden(*args, **kwargs):
+        calls.append(True)
+        raise AssertionError("provider called")
+    client, _, headers = _create_test_client(tmp_path, embed_fn=forbidden)
+    with client:
+        state = client.app.state
+        for method in ("ocr_image", "classify_material"):
+            monkeypatch.setattr(state.llm_router, method, forbidden)
+        monkeypatch.setattr(state.question_splitter, "process_exam_material", forbidden)
+        sid = state.store.create_subject("系统")["subject_id"]
+        pdf = io.BytesIO()
+        writer = PdfWriter()
+        writer.add_blank_page(width=300, height=300)
+        writer.write(pdf)
+        for name, data in [("笔记.md", "死锁".encode()), ("试卷.pdf", pdf.getvalue())]:
+            assert upload(client, headers, sid, name, data, local_only="true")["material_ids"]
+        assert not calls
+        assert client.post(f"/local/subjects/{sid}/materials", headers=headers, data={"local_only":"true"},
+                           files={"file": ("archive.zip", b"no")}).status_code == 400

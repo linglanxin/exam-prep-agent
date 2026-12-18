@@ -1,5 +1,5 @@
 import {useEffect, useRef, useState} from "react";
-import {readPreference} from "@/lib/reading";
+import {api} from "@/lib/api";
 import type {ChatBadge, CitationSource, MaterialItem, WebSource} from "@/lib/types";
 
 type Kind = "自动" | "当前页" | "当前文件" | "当前章节" | "已勾选" | "当前课程";
@@ -51,25 +51,57 @@ export function historyFor(messages:Message[], scope:ReadingScope, through?:stri
   return history.slice(-6);
 }
 
-export function useTutorControls(key:string, file:MaterialItem|null, page:number, files:MaterialItem[], selected:string[]) {
+export function useTutorControls(key:string, file:MaterialItem|null, page:number, files:MaterialItem[], selected:string[], reader?:string, sid?:string) {
   const [kind,setKind]=useState<Kind>("自动");
   const [quote,setQuote]=useState("");
   const [locked,lock]=useState<ReadingScope|null>(null);
-  const [storageError,setStorageError]=useState(false);
-  const [sessions,setSessions]=useState<Session[]>(()=>{
-    const items=readPreference<Session[]>(key,[]);
-    const restored=items.map(s=>({...s,messages:s.messages.map(m=>m.status==="pending"?{...m,status:"stopped" as const}:m)}));
-    return restored.some(s=>!s.deleted)?restored:[fresh(),...restored];
-  });
+  const source=key.slice(key.lastIndexOf(":sessions:")+10);
+  const [storageError,setStorageError]=useState("");
+  const [ready,setReady]=useState(!reader);
+  const [sessions,setSessions]=useState<Session[]>(()=>[fresh()]);
+  const saved=useRef<Session[]|undefined>(undefined);
+  const version=useRef(0);
+  const queue=useRef(Promise.resolve());
+  useEffect(()=>{
+    if (!reader || !sid) return;
+    let active=true;
+    setReady(false);
+    void api.conversations(sid,reader,source).then(data=>{
+      if (!active) return;
+      if (!Number.isInteger(data.version) || !Array.isArray(data.sessions)) throw Error();
+      version.current=data.version;
+      const legacy=data.version===0 ? localStorage.getItem(key) : null;
+      const items:Session[]=legacy ? JSON.parse(legacy) : data.sessions;
+      const restored=items.map(s=>({...s,messages:s.messages.map(m=>m.status==="pending"?{...m,status:"stopped" as const}:m)}));
+      const value=restored.some(s=>!s.deleted)?restored:[fresh(),...restored];
+      saved.current=legacy && items.length ? undefined : value;
+      setSessions(value);
+      setReady(true);
+    }).catch(()=>{
+      if (active) {
+        setStorageError("会话读取失败，已保留原记录。本次会话仅在当前窗口可用。");
+        version.current=-1;
+        setReady(true);
+      }
+    });
+    return ()=>{active=false;};
+  },[key,reader,sid,source]);
   const current=sessions.find(s=>!s.deleted)!;
   const controller=useRef<AbortController|null>(null);
   const reading=locked || resolve(kind,file,page,quote,files,selected);
   useEffect(()=>setQuote(""),[file?.material_id,file?.revision_id,page]);
   useEffect(()=>()=>controller.current?.abort(),[]);
   useEffect(()=>{
-    try { localStorage.setItem(key,JSON.stringify(sessions)); setStorageError(false); }
-    catch { setStorageError(true); }
-  },[sessions,key]);
+    if (!reader || !sid || !ready || saved.current===sessions || version.current<0) return;
+    saved.current=sessions;
+    queue.current=queue.current.then(async()=>{
+      const result=await api.saveConversations(sid,reader,source,version.current,sessions);
+      if (result.version!==version.current+1) throw Error();
+      version.current=result.version;
+      localStorage.removeItem(key);
+      setStorageError("");
+    }).catch(()=>setStorageError("会话未能保存到本地资料库，离开前请复制重要内容。"));
+  },[sessions,key,ready,reader,sid,source]);
   function setMessages(fn:(old:Message[])=>Message[]) {
     setSessions(old=>old.map(s=>{
       if(s.id!==current.id) return s;
@@ -89,7 +121,7 @@ export function useTutorControls(key:string, file:MaterialItem|null, page:number
     const value=window.prompt("会话名称",current.name)?.trim();
     if(value) setSessions(sessions.map(s=>s===current?{...s,name:value.slice(0,60)}:s));
   }
-  return {kind,setKind,quote,setQuote,locked,lock,reading,storageError,current,sessions,activate,remove,rename,setMessages,controller};
+  return {kind,setKind,quote,setQuote,locked,lock,reading,ready,storageError,current,sessions,activate,remove,rename,setMessages,controller};
 }
 
 export function TutorControls({t,busy,reset,model}:{t:ReturnType<typeof useTutorControls>;busy:boolean;reset:()=>void;model:string}) {
@@ -114,6 +146,6 @@ export function TutorControls({t,busy,reset,model}:{t:ReturnType<typeof useTutor
     <div className="truncate text-ink-500" title={t.reading?.label}>{t.reading?.label||"范围不可用，请选择资料或切换范围"}</div>
     {t.reading?.selection && <button type="button" title="移除选区" className="block w-full truncate text-left text-clay-700"
       onClick={()=>{t.lock(null);t.setQuote("");}}>× {t.reading.selection}</button>}
-    {t.storageError && <p role="alert">会话存储空间不足，本次修改尚未保存。</p>}
+    {t.storageError && <p role="alert">{t.storageError}</p>}
   </div>;
 }

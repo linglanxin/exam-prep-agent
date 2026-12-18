@@ -106,3 +106,50 @@ def remove(material_id: str, annotation_id: str, reader: str, revision_id: str, 
                           (annotation_id, reader, revision_id)).rowcount:
             raise AppError(404, "NOT_FOUND", "批注不存在")
     return {"deleted": True}
+
+
+class Conversations(BaseModel, extra="forbid"):
+    reader: Reader
+    source: Reader
+    version: int = Field(ge=0)
+    sessions: list[dict] = Field(min_length=1)
+
+
+@router.get("/subjects/{subject_id}/conversations")
+def conversations(subject_id: str, reader: Reader, source: Reader, request: Request):
+    store = request.app.state.store
+    if not store.get_subject(subject_id):
+        raise AppError(404, "NOT_FOUND", "课程不存在")
+    with store._lock:
+        row = store._conn.execute("""SELECT version,ciphertext FROM tutor_sessions
+            WHERE subject_id=? AND reader=? AND source=?""", (subject_id, reader, source)).fetchone()
+    if not row:
+        return {"version": 0, "sessions": []}
+    return {"version": row[0], "sessions": json.loads(request.app.state.secret_box.decrypt(row[1]))}
+
+
+@router.put("/subjects/{subject_id}/conversations")
+def save_conversations(subject_id: str, data: Conversations, request: Request):
+    for session in data.sessions:
+        if not (isinstance(session.get("id"), str) and isinstance(session.get("name"), str)
+                and isinstance(session.get("messages"), list)):
+            raise AppError(400, "INVALID_REQUEST", "会话格式不正确")
+        for message in session["messages"]:
+            if (not isinstance(message, dict) or message.get("role") not in ("user", "assistant")
+                    or not isinstance(message.get("content"), str)
+                    or "image_base64" in message or "attachment" in message):
+                raise AppError(400, "INVALID_REQUEST", "仅保存文字会话和引用")
+    store = request.app.state.store
+    encrypted = request.app.state.secret_box.encrypt(json.dumps(data.sessions, ensure_ascii=False))
+    key = (subject_id, data.reader, data.source)
+    with store._lock, store._conn as db:
+        if not store.get_subject(subject_id):
+            raise AppError(404, "NOT_FOUND", "课程不存在")
+        if not data.version:
+            result = db.execute("INSERT OR IGNORE INTO tutor_sessions VALUES (?,?,?,1,?)", (*key, encrypted))
+        else:
+            result = db.execute("""UPDATE tutor_sessions SET ciphertext=?,version=version+1
+                WHERE subject_id=? AND reader=? AND source=? AND version=?""", (encrypted, *key, data.version))
+        if not result.rowcount:
+            raise AppError(409, "INVALID_REQUEST", "会话已在其他窗口修改，请重新打开课程")
+    return {"version": data.version + 1}

@@ -37,7 +37,14 @@ def _notes(db: sqlite3.Connection) -> None:
     db.execute("CREATE INDEX backlinks ON resource_links(target)")
 
 
-STEPS = (_initial, install, _reading, _notes)
+def _conversations(db: sqlite3.Connection) -> None:
+    db.execute("""CREATE TABLE tutor_sessions(
+        subject_id TEXT NOT NULL REFERENCES subjects(subject_id) ON DELETE CASCADE,
+        reader TEXT NOT NULL, source TEXT NOT NULL, version INTEGER NOT NULL,
+        ciphertext TEXT NOT NULL, PRIMARY KEY(subject_id,reader,source))""")
+
+
+STEPS = (_initial, install, _reading, _notes, _conversations)
 
 
 def prepare(root: Path, db: sqlite3.Connection) -> tuple[int, str | None]:
