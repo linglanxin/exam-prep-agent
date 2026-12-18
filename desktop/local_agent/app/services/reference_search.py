@@ -9,7 +9,8 @@ from bs4 import BeautifulSoup
 _SKIP = frozenset("""
     对比 比较 区别 联系 概念 定义 原理 特点 方法 步骤 意义 关系 异同 差异 什么样 哪些
     difference differences between compare comparison define definition meaning
-    what who where which explain why when how is are does do the of an and for in to about please can you using 什么 如何 为什么 请问 解释 一下 介绍 说明 分析 这个 具体 详细 简述 以及 作用 工作 一个 过程 通过 可以 举例 了解 是什么
+    what who where which explain why when how is are does do the of an and for in to about please can you using
+    什么 如何 为什么 请问 解释 一下 介绍 说明 分析 这个 具体 详细 简述 以及 作用 工作 一个 过程 通过 可以 举例 了解 是什么
 """.split())
 
 
@@ -23,8 +24,12 @@ def search_terms(question: str) -> list[str]:
             words = re.findall(r"\w+",text)
     else:
         words = re.findall(r"[a-z][a-z0-9+#-]*", text)
-    return list(dict.fromkeys(w for w in words if 2<=len(w)<=32 and w not in _SKIP
-                              and re.search(r"[a-z\u4e00-\u9fff]",w)))[:5]
+    meaningful = (
+        word for word in words
+        if 2 <= len(word) <= 32 and word not in _SKIP
+        and re.search(r"[a-z\u4e00-\u9fff]", word)
+    )
+    return list(dict.fromkeys(meaningful))[:5]
 
 
 def wikipedia(_config, question: str, *, transport=None) -> list[dict[str, str]]:
@@ -40,6 +45,10 @@ def wikipedia(_config, question: str, *, transport=None) -> list[dict[str, str]]
         })
         response.raise_for_status()
         rows = response.json()["query"]["search"]
+    return _rank_results(question, terms, rows)
+
+
+def _rank_results(question: str, terms: list[str], rows: list[dict]) -> list[dict[str, str]]:
     ranked = []
     # For a two-way comparison, two exact entries can cover the pair together.
     paired = {}
@@ -68,4 +77,5 @@ def wikipedia(_config, question: str, *, transport=None) -> list[dict[str, str]]
     if len(paired) == 2:
         return [paired[term] for term in terms]
     ranked.sort(key=lambda item: item[:2], reverse=True)
-    return [entry for _, exact, entry in ranked if exact or not ranked[0][1]]
+    exact_entries = [entry for _, exact, entry in ranked if exact]
+    return exact_entries or [entry for _, _, entry in ranked]
