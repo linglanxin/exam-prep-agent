@@ -8,6 +8,7 @@ import uvicorn
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.api.exams import router as exams_router
 from app.api.external import router as external_router
 from app.api.notes import router as notes_router
 from app.api.reading import router as reading_router
@@ -124,6 +125,7 @@ def create_app(
     app.include_router(reading_router)
     app.include_router(notes_router)
     app.include_router(external_router)
+    app.include_router(exams_router)
     return app
 
 

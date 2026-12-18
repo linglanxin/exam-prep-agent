@@ -270,6 +270,13 @@ export const api = {
       method: "PUT",
       body: JSON.stringify(payload),
     }),
+  exams: (reader:string)=>localRequest<{exams:import("./exams").Schedule[]}>("/local/exams?reader="+encodeURIComponent(reader)),
+  saveExam: (reader:string,exam:import("./exams").Exam,id?:string)=>
+    localRequest<import("./exams").Schedule>("/local/exams"+(id?"/"+encodeURIComponent(id):""),
+      {method:id?"PUT":"POST",body:JSON.stringify({...exam,reader})}),
+  importExams: (reader:string,exams:import("./exams").Exam[])=>
+    localRequest<{added:number;skipped:number}>("/local/exams/batch",{method:"POST",body:JSON.stringify({reader,exams})}),
+  deleteExam: (reader:string,id:string)=>localRequest<{deleted:true}>("/local/exams/"+encodeURIComponent(id)+"?reader="+encodeURIComponent(reader),{method:"DELETE"}),
   listSubjects: () => localRequest<{ subjects: SubjectItem[] }>("/local/subjects"),
   createSubject: (payload: {
     name: string;

@@ -1,0 +1,88 @@
+export type ExamFields = Partial<Record<"title" | "date" | "time" | "location" | "seat" | "name" | "note", string>>;
+
+// Deliberately self-contained: the same function runs in an unprivileged frame or an inert fragment.
+export function examRows(root: ParentNode | null, matrix?: string[][]): ExamFields[] {
+  const result: ExamFields[] = [];
+  type Key = keyof ExamFields;
+  const fields: Record<string, Key> = {
+    kcmc: "title",
+    kssj: "time",
+    ksrq: "date",
+    cdmc: "location",
+    jsmc: "location",
+    zwh: "seat",
+    ksmc: "name",
+    bz: "note",
+  };
+  function identify(label: string): Key | undefined {
+    const text = label.trim().toLowerCase().replace(/\s+/g, "");
+    if (/课程名称|科目名称|考试科目|^课程$|^科目$|^课程名$|^course(name|title)?$|^subject$|^title$/.test(text))
+      return "title";
+    if (/考试名称|^考试名$|^exam(name)?$/.test(text)) return "name";
+    if (/时间|时段|time|^start$/.test(text)) return "time";
+    if (/日期|^年月日$|date/.test(text)) return "date";
+    if (/座位|座号|seat/.test(text)) return "seat";
+    if (/考场|教室|地点|场地|location|venue|room/.test(text)) return "location";
+    if (/备注|^notes?$|remark/.test(text)) return "note";
+  }
+  function add(keys: (Key | undefined)[], values: string[]) {
+    const row: ExamFields = {};
+    keys.forEach((key, i) => {
+      const value = values[i]?.trim();
+      if (key && value && !row[key]) row[key] = value.slice(0, 500);
+    });
+    if ((row.title || row.name) && (row.date || row.time)) result.push(row);
+    if (result.length > 500) throw Error("一次最多导入 500 条考试");
+  }
+  function valid(keys: (Key | undefined)[]) {
+    return (keys.includes("title") || keys.includes("name")) && (keys.includes("time") || keys.includes("date"));
+  }
+  if (matrix) {
+    let keys: (Key | undefined)[] = [];
+    for (const row of matrix) {
+      const labels = row.map(identify);
+      if (!keys.length && valid(labels)) keys = labels;
+      else if (keys.length) add(keys, row);
+    }
+  }
+  if (!root) return result;
+  const value = (cell: HTMLTableCellElement) => cell.textContent?.trim() || cell.title.trim();
+  const suffix = (cell: HTMLTableCellElement) => {
+    const field = (cell.getAttribute("aria-describedby") || cell.id).toLowerCase().split("_").pop()!;
+    return Object.prototype.hasOwnProperty.call(fields, field) ? fields[field] : undefined;
+  };
+  for (const table of Array.from(root.querySelectorAll("table"))) {
+    if (table.matches(".ui-jqgrid-htable")) continue;
+    let keys: (Key | undefined)[] = [];
+    if (table.matches(".ui-jqgrid-btable,#tabGrid")) {
+      const grid = table.closest(".ui-jqgrid-view") || table.closest(".ui-jqgrid");
+      const header =
+        grid?.querySelector<HTMLTableElement>(".ui-jqgrid-htable") ||
+        table.closest(".ui-jqgrid")?.querySelector<HTMLTableElement>(".ui-jqgrid-htable");
+      if (header)
+        for (const tr of Array.from(header.rows)) {
+          const labels = Array.from(tr.cells, (cell) => suffix(cell) || identify(value(cell)));
+          if (valid(labels)) keys = labels;
+        }
+    }
+    for (const tr of Array.from(table.rows)) {
+      if (tr.matches(".jqgfirstrow,[hidden]") || tr.style.display === "none") continue;
+      const cells = Array.from(tr.cells);
+      if (cells.some((cell) => cell.querySelector("table"))) continue;
+      const labels = cells.map((cell) => identify(value(cell)));
+      if (valid(labels) && (!keys.length || tr.querySelector("th"))) {
+        keys = labels;
+        continue;
+      }
+      const mapped = cells.map((cell, i) =>
+        cell.querySelector('input[type="checkbox"]') && !value(cell) ? undefined : suffix(cell) || keys[i],
+      );
+      if (valid(mapped))
+        add(
+          mapped,
+          cells.map((cell, i) => (mapped[i] ? value(cell) : "")),
+        );
+    }
+  }
+  return result;
+}

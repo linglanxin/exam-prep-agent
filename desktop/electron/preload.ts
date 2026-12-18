@@ -19,6 +19,7 @@ export interface DesktopSession {
 }
 
 contextBridge.exposeInMainWorld("desktopBridge", {
+  examPortal: (op:string,value?:string)=>ipcRenderer.invoke("exam:portal",op,value),
   scanFolder: (op:string,id?:string)=>ipcRenderer.invoke("library:scan",op,id),
   studyBridge: (op:string,value?:unknown)=>ipcRenderer.invoke("study:bridge",op,value),
   getRuntimeConfig: (): Promise<RuntimeConfig> => ipcRenderer.invoke("runtime:get-config"),
