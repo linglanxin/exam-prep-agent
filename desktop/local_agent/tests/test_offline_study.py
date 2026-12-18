@@ -64,6 +64,13 @@ def test_cross_subject_shelves(tmp_path):
         for name in ("数学","物理"):
             sid=client.app.state.store.create_subject(name)["subject_id"]
             ids.extend(upload(client,headers,sid,"test.md",b"note",local_only="true")["material_ids"])
+        graph="/local/library/relations"
+        pair=dict(reader="a",source=ids[0],target=ids[1])
+        assert client.put(graph,headers=headers,json=pair).is_success
+        assert len(client.get(graph,headers=headers,params=dict(reader="a")).json()["edges"])==1
+        assert not client.get(graph,headers=headers,params=dict(reader="b")).json()["edges"]
+        assert client.put(graph,headers=headers,json=dict(pair,remove=True)).is_success
+        assert not client.get(graph,headers=headers,params=dict(reader="a")).json()["edges"]
         url="/local/library/organize"
         data=dict(reader="a",material_ids=ids,action="shelf",value="考前")
         assert client.patch(url,headers=headers,json=data).json()["updated"]==2

@@ -229,6 +229,16 @@ export function NoteDesk({notes:n,active,page}:{notes:ReturnType<typeof useNotes
     if(right)requestAnimationFrame(()=>el.setSelectionRange(start+left.length,end+left.length));
   }
   const rendered=preview?parseNote(draft.body,n.source,materials,draft.pins):null;
+  async function exportCourse() {
+    if(n.dirty || n.busy){n.setNotice("请先保存笔记");return;}
+    if(!await studyDialog("导出本课程笔记","包含已保存的 Markdown 笔记和笔记引用的本课程 PDF 预览。导出文件未经加密，请妥善保管。","导出 ZIP"))return;
+    try {
+      n.setNotice("正在打包本课程笔记…");
+      const {exportVault}=await import("@/lib/exportVault");
+      const missing=await exportVault(materials,n.indexes);
+      n.setNotice(missing?"已导出，存在未转换链接，请查看压缩包内清单。":"已导出 Markdown 和引用附件");
+    }catch(e){n.setNotice(message(e));}
+  }
   function exportNote() {
     const links=parseNote(draft.body,n.source,materials,draft.pins).links;
     const {result,unresolved}=portable(draft.body,links,materials);
@@ -281,7 +291,8 @@ export function NoteDesk({notes:n,active,page}:{notes:ReturnType<typeof useNotes
         <button className="btn-primary btn-sm" disabled={n.busy || offline || !draft.title.trim()} onClick={()=>void n.save()}>保存笔记</button>
         {n.blocked && <button disabled={n.busy || offline} onClick={()=>void n.save(true)}>另存副本</button>}
         {active && <button disabled={offline} onClick={()=>n.append("[["+active.filename+(isMarkdown(active.filename)?"":"#page="+page)+"]]",active)}>引用当前页</button>}
-        <button onClick={exportNote}>导出</button>
+        <button onClick={exportNote}>导出当前笔记</button>
+        <button onClick={()=>void exportCourse()}>导出课程笔记包</button>
         <span>{n.busy?"处理中":n.dirty?"草稿待保存":""}</span>
       </div>
       {draft.id && <button className="text-clay-700" onClick={()=>{

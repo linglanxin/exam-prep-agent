@@ -231,3 +231,36 @@ def organize(data: Organize, request: Request):
             else:
                 db.execute("UPDATE library_items SET trashed=0 WHERE material_id=?", (mid,))
     return {"updated":len(ids)}
+
+
+class Relation(BaseModel, extra="forbid"):
+    reader: Reader
+    source: str
+    target: str
+    remove: bool = False
+
+
+@router.put("/library/relations")
+def relation(payload: Relation, request: Request):
+    store = request.app.state.store
+    a,b = sorted([payload.source,payload.target])
+    with store._lock, store._conn as db:
+        if db.execute("SELECT count(*) FROM active_materials WHERE material_id IN (?,?)", (a,b)).fetchone()[0]!=2:
+            raise AppError(400,"INVALID_REQUEST","请选择两份有效资料")
+        sql = ("DELETE FROM study_edges WHERE reader=? AND a=? AND b=?" if payload.remove
+               else "INSERT OR IGNORE INTO study_edges VALUES (?,?,?)")
+        db.execute(sql,(payload.reader,a,b))
+    return {"saved":True}
+
+
+@router.get("/library/relations")
+def relations(reader: Reader, request: Request):
+    store = request.app.state.store
+    with store._lock:
+        rows = store._conn.execute("""SELECT DISTINCT source,target,manual FROM (
+            SELECT a AS source,b AS target,1 AS manual FROM study_edges WHERE reader=?
+            UNION ALL
+            SELECT l.source,l.target,0 FROM resource_links l JOIN note_index n ON l.source=n.material_id
+            JOIN active_materials m ON m.material_id=n.material_id AND m.revision_id=n.revision_id
+        ) JOIN active_materials a ON a.material_id=source JOIN active_materials b ON b.material_id=target""",(reader,))
+        return {"edges":[dict(row) for row in rows]}

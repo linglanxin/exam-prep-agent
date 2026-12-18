@@ -334,6 +334,9 @@ export const api = {
     localRequest<{version:number}>(`/local/subjects/${sid}/conversations`,{
       method:"PUT",body:JSON.stringify({reader,source,version,sessions})
     }),
+  relations:(reader:string)=>localRequest<{edges:{source:string;target:string;manual:number}[]}>(`/local/library/relations?reader=${encodeURIComponent(reader)}`),
+  relate:(reader:string,source:string,target:string,remove=false)=>localRequest("/local/library/relations",{
+    method:"PUT",body:JSON.stringify({reader,source,target,remove})}),
   folderSources:(sid:string)=>localRequest<{sources:import("./materialFiles").FolderSource[]}>(`/local/subjects/${sid}/sources`),
   overview:(reader:string)=>localRequest<{items:import("./types").ShelfItem[]}>(`/local/library/overview?reader=${encodeURIComponent(reader)}`),
   organize:(reader:string,material_ids:string[],action:"shelf"|"tag"|"favorite"|"restore",value="",remove=false)=>

@@ -34,6 +34,7 @@ import {
   ORDERED_CATEGORIES,
 } from "@/components/MaterialContextMenu";
 import { MarkdownPreviewPane } from "@/components/MarkdownPreviewPane";
+import {Relations} from "@/components/Relations";
 import {FolderReview} from "@/components/FolderReview";
 import { ACCEPT_MATERIALS, droppedFiles, isMarkdown, prepareFiles, type ImportFile } from "@/lib/materialFiles";
 import { PdfPreviewPane } from "@/components/PdfPreviewPane";
@@ -51,6 +52,7 @@ import type {
 } from "@/lib/types";
 
 interface WorkspaceProps {
+  onRelated?:(sub:SubjectItem,hit:import("@/lib/types").LibraryHit)=>void;
   readerId?: string;
   initialJump?: { material_id: string; preview_page_no: number };
   onJumpHandled?: () => void;
@@ -202,7 +204,7 @@ function renderBadgeIcon(kind: "local" | "web_verified" | "web_search" | "model"
   }
 }
 
-export function Workspace({ subject, offlineMode, llmSettings, initialJump, onJumpHandled, readerId }: WorkspaceProps) {
+export function Workspace({ subject, offlineMode, llmSettings, initialJump, onJumpHandled, readerId, onRelated }: WorkspaceProps) {
   const localReadOnly = offlineMode && !readerId;
   const scope = "reading:" + JSON.stringify([readerId, subject.subject_id]);
   const [sideId, setSideId] = useState("");
@@ -1462,6 +1464,11 @@ export function Workspace({ subject, offlineMode, llmSettings, initialJump, onJu
           {(["AI","笔记","关联"] as const).map(name=><button key={name} className="reader-action"
             aria-pressed={notes.panel===name} onClick={()=>notes.setPanel(name)}>{name==="AI"?"AI 助教":name}</button>)}
         </nav>
+        {notes.panel==="关联" && readerId && activeMaterial && <Relations key={activeMaterial.material_id}
+          reader={readerId} active={activeMaterial} open={(sub,hit)=>{
+            if(sub.subject_id!==subject.subject_id){onRelated?.(sub,hit);return;}
+            const m=materials.find(m=>m.material_id===hit.material_id);if(m)openAt(m);
+          }}/>}
         {notes.panel !== "AI" ? <NoteDesk notes={notes} active={activeMaterial} page={previewPage} /> : <>
         <div className="flex shrink-0 flex-col gap-2 border-b border-line bg-paper px-3 py-2">
           <div className="seg">

@@ -622,3 +622,6 @@ GET /local/library/overview?reader=... returns items with subject_id, material_i
 
 ### Manual folder review
 GET /local/subjects/{subject_id}/sources lists sources with material_id, revision_id, relative source and fingerprint for active folder imports. Electron library:scan choose returns opaque IDs, SHA-256 and relative paths only. read accepts one scan ID and checks its digest again. No persistent disk access grants. Re-select the original directory each time. Missing sources never delete library data.
+
+### Local graph (schema v7)
+GET /local/library/relations?reader=... returns edges with source,target,manual (1 for explicit per-reader undirected relationships, 0 for existing local note references). PUT accepts reader,source,target,remove=false and returns saved. Only active library resources participate. No automatic expansion of tutor, MCP or note permissions.

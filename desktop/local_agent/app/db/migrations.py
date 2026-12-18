@@ -50,7 +50,14 @@ def _shelves(db: sqlite3.Connection) -> None:
         name TEXT NOT NULL, PRIMARY KEY(reader, material_id, name))""")
 
 
-STEPS = (_initial, install, _reading, _notes, _conversations, _shelves)
+def _relations(db: sqlite3.Connection) -> None:
+    db.execute("""CREATE TABLE study_edges(
+        reader TEXT NOT NULL, a TEXT REFERENCES materials(material_id) ON DELETE CASCADE,
+        b TEXT REFERENCES materials(material_id) ON DELETE CASCADE,
+        PRIMARY KEY(reader,a,b), CHECK(a<b))""")
+
+
+STEPS = (_initial, install, _reading, _notes, _conversations, _shelves, _relations)
 
 
 def prepare(root: Path, db: sqlite3.Connection) -> tuple[int, str | None]:
