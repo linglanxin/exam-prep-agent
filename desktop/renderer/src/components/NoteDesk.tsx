@@ -100,13 +100,17 @@ export function useNotes(sid:string,scope:string,materials:MaterialItem[],offlin
     return ()=>clearTimeout(timer);
   },[draft,dirty,busy,blocked,offline]);
 
-  function append(text:string,target?:MaterialItem) {
+  function append(text:string,target?:MaterialItem,allPages=false) {
     setPanel("笔记");
     const previous=editing.current;
     const body=previous.body+(previous.body?"\n\n":"")+text;
     const parsed = parseNote(body,source,materials,previous.pins);
     const link=parsed.links.at(-1);
     if (target && link && link.offset>=previous.body.length) link.target=target.material_id;
+    if (target && allPages) for(const l of parsed.links) {
+      if(l.offset>=previous.body.length && l.label===target.filename && /^page=\d+$/.test(l.anchor))
+        l.target=target.material_id;
+    }
     change({...previous,body,pins:parsed.links});
   }
 

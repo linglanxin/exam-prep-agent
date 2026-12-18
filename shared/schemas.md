@@ -613,3 +613,6 @@ POST /local/external/read requires X-Local-Token. Electron supplies subject_id, 
       "sources": []
     }
     ```
+
+### Annotation editing
+POST annotation accepts optional color (amber by default, mint, rose, sky). PATCH /local/materials/{material_id}/annotations/{annotation_id} accepts reader, revision_id and optional note/color. Returns the updated annotation. Quote, geometry and page are immutable. Existing uncolored marks render amber.

@@ -912,6 +912,14 @@ export function Workspace({ subject, offlineMode, llmSettings, initialJump, onJu
   }
 
   const notes = useNotes(subject.subject_id,scope,materials,localReadOnly,openAt,refreshMaterials);
+  function collect(m:MaterialItem,marks:import("@/lib/reading").Annotation[]) {
+    const sections=marks.map(mark=>{
+      const body=[mark.quote,mark.note].filter(Boolean).join("\n").replaceAll("\n","\n> ");
+      return "> "+(body||"框选区域")+"\n\n[["+m.filename+"#page="+mark.page+"]]";
+    });
+    notes.append(["## "+(m.display_name||m.filename)+" · 批注汇总",...sections].join("\n\n"),m,true);
+    setFocus(false);
+  }
   function excerpt(m:MaterialItem,page:number,quote:string) {
     const source = "[["+m.filename+"#page="+page+"]]";
     notes.append((quote ? "> "+quote.replaceAll("\n","\n> ")+"\n\n" : "")+source,m);
@@ -1344,7 +1352,14 @@ export function Workspace({ subject, offlineMode, llmSettings, initialJump, onJu
         <div onMouseUp={e=>{
           const sel=window.getSelection();
           if(sel && !sel.isCollapsed && sel.anchorNode && sel.focusNode && e.currentTarget.contains(sel.anchorNode) &&
-            e.currentTarget.contains(sel.focusNode)) {apiTutor.setQuote(sel.toString().trim());codexTutor.setQuote(sel.toString().trim());}
+            e.currentTarget.contains(sel.focusNode)) {
+              const leaf=sel.anchorNode.parentElement?.closest("[data-reader-page]");
+              if(leaf && !leaf.contains(sel.focusNode)) {setErrorBanner("请在同一页内选择原文");return;}
+              if(leaf && Number(leaf.getAttribute("data-reader-page"))!==previewPage) {
+                setPreviewPage(Number(leaf.getAttribute("data-reader-page")));
+              }
+              const page=Number(leaf?.getAttribute("data-reader-page"))||previewPage;
+              apiTutor.setQuote(sel.toString().trim(),page);codexTutor.setQuote(sel.toString().trim(),page);}
         }} className={side ? "min-w-[300px] flex-1" : "min-w-0 flex-1"}>
         {activeMaterial && isMarkdown(activeMaterial.filename) ? (
           <MarkdownPreviewPane
@@ -1360,7 +1375,8 @@ export function Workspace({ subject, offlineMode, llmSettings, initialJump, onJu
             storageKey={activeMaterial ? readerKey(scope, activeMaterial) : undefined}
             key={activeMaterial?.revision_id}
             reader={readerId} offline={localReadOnly}
-            onExcerpt={quote=>activeMaterial && excerpt(activeMaterial,previewPage,quote)}
+            onCollect={marks=>activeMaterial && collect(activeMaterial,marks)}
+            onExcerpt={(quote,page)=>activeMaterial && excerpt(activeMaterial,page,quote)}
             onZoom={zoom => activeMaterial && persist(activeMaterial,{zoom})}
             material={activeMaterial}
             targetPage={previewPage}
@@ -1377,7 +1393,7 @@ export function Workspace({ subject, offlineMode, llmSettings, initialJump, onJu
           {isMarkdown(side.filename) ?
             <MarkdownPreviewPane index={notes.indexes.find(i=>i.material_id===side.material_id)} follow={notes.follow} storageKey={readerKey(scope,side)} material={side} onOpenRaw={()=>void handleOpenRawFile(side)} /> :
             <PdfPreviewPane storageKey={readerKey(scope,side)} material={side} targetPage={sidePage}
-              reader={readerId} offline={localReadOnly} onExcerpt={quote=>excerpt(side,sidePage,quote)} onZoom={zoom => persist(side,{zoom})}
+              reader={readerId} offline={localReadOnly} onCollect={marks=>collect(side,marks)} onExcerpt={(quote,page)=>excerpt(side,page,quote)} onZoom={zoom => persist(side,{zoom})}
               onPageChange={page => {
                 setSidePage(page);
                 savePreference(readerKey(scope,side)+":page",page);

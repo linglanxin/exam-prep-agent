@@ -26,14 +26,18 @@ class Progress(Target):
     bookmarks: list[int] | None = Field(None, max_length=10000)
 
 
-class Annotation(Target):
+class MarkText(Target):
+    color: Literal["amber","mint","rose","sky"] = "amber"
+    note: str = Field("", max_length=4000)
+
+
+class Annotation(MarkText):
     page: int = Field(ge=1)
     rotation: Literal[0, 90, 180, 270] = 0
     rects: list[tuple[Unit, Unit, Unit, Unit]] = Field(min_length=1, max_length=512)
     quote: str = Field("", max_length=32000)
     before: str = Field("", max_length=120)
     after: str = Field("", max_length=120)
-    note: str = Field("", max_length=4000)
 
 
 def check(db, material_id, reader, revision, pages=()):
@@ -95,6 +99,22 @@ def annotate(material_id: str, payload: Annotation, request: Request):
         db.execute("INSERT INTO annotations(id,reader,revision_id,body) VALUES(?,?,?,?)",
                    (key, payload.reader, payload.revision_id, json.dumps(body, ensure_ascii=False)))
     return dict(id=key, **body)
+
+
+@router.patch("/materials/{material_id}/annotations/{annotation_id}")
+def edit_annotation(material_id: str, annotation_id: str, payload: MarkText, request: Request):
+    store = request.app.state.store
+    with store._lock, store._conn as db:
+        check(db, material_id, payload.reader, payload.revision_id)
+        key = (annotation_id, payload.reader, payload.revision_id)
+        row = db.execute("SELECT body FROM annotations WHERE id=? AND reader=? AND revision_id=?", key).fetchone()
+        if not row:
+            raise AppError(404, "NOT_FOUND", "批注不存在")
+        body = json.loads(row[0])
+        body.update(payload.model_dump(exclude={"reader", "revision_id"}, exclude_unset=True))
+        db.execute("UPDATE annotations SET body=? WHERE id=? AND reader=? AND revision_id=?",
+                   (json.dumps(body, ensure_ascii=False), *key))
+    return dict(id=annotation_id, **body)
 
 
 @router.delete("/materials/{material_id}/annotations/{annotation_id}")

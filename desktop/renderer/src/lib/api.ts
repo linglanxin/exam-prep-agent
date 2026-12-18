@@ -324,6 +324,8 @@ export const api = {
     localRequest<{annotations: import("./reading").Annotation[]}>(`/local/materials/${mid}/annotations?${params}`),
   annotate: (mid: string, data: object) =>
     localRequest<import("./reading").Annotation>(`/local/materials/${mid}/annotations`, {method:"POST", body: JSON.stringify(data)}),
+  editAnnotation: (mid:string,id:string,data:object) =>
+    localRequest<import("./reading").Annotation>(`/local/materials/${mid}/annotations/${id}`,{method:"PATCH",body:JSON.stringify(data)}),
   removeAnnotation: (mid: string, id: string, params: string) =>
     localRequest(`/local/materials/${mid}/annotations/${id}?${params}`, {method:"DELETE"}),
   conversations: (sid:string,reader:string,source:string) =>

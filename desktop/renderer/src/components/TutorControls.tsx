@@ -54,7 +54,9 @@ export function historyFor(messages:Message[], scope:ReadingScope, through?:stri
 
 export function useTutorControls(key:string, file:MaterialItem|null, page:number, files:MaterialItem[], selected:string[], reader?:string, sid?:string) {
   const [kind,setKind]=useState<Kind>("自动");
-  const [quote,setQuote]=useState("");
+  const [selection,setSelection]=useState({text:"",page:0});
+  const quote=selection.page===page?selection.text:"";
+  function setQuote(text:string,at=page){setSelection({text,page:at});}
   const [locked,lock]=useState<ReadingScope|null>(null);
   const source=key.slice(key.lastIndexOf(":sessions:")+10);
   const [storageError,setStorageError]=useState("");
@@ -90,7 +92,8 @@ export function useTutorControls(key:string, file:MaterialItem|null, page:number
   const current=sessions.find(s=>!s.deleted)!;
   const controller=useRef<AbortController|null>(null);
   const reading=locked || resolve(kind,file,page,quote,files,selected);
-  useEffect(()=>setQuote(""),[file?.material_id,file?.revision_id,page]);
+  useEffect(()=>setQuote(""),[file?.material_id,file?.revision_id]);
+  useEffect(()=>{if(selection.page!==page)setQuote("");},[page]);
   useEffect(()=>()=>controller.current?.abort(),[]);
   useEffect(()=>{
     if (!reader || !sid || !ready || saved.current===sessions || version.current<0) return;

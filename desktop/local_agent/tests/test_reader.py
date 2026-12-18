@@ -28,7 +28,13 @@ def test_reader_persistence_and_visibility(tmp_path):
         assert c.get(a, headers=h, params=key).json()["annotations"] == [saved]
         other = key | {"reader": "second"}
         assert not c.get(a, headers=h, params=other).json()["annotations"]
-        assert c.delete(a+"/"+saved["id"], headers=h, params=other).status_code == 404
+        mark = a+"/"+saved["id"]
+        assert c.patch(mark, headers=h, json=dict(other, note="改")).status_code == 404
+        assert c.patch(mark, headers=h, json=dict(key, color="blue")).status_code == 422
+        changed = c.patch(mark, headers=h, json=dict(key, color="mint", note="重点")).json()
+        assert changed == {**saved, "color":"mint", "note":"重点"}
+        assert c.get(a, headers=h, params=key).json()["annotations"] == [changed]
+        assert c.delete(mark, headers=h, params=other).status_code == 404
         for trash, code in [(True, 404), (False, 200)]:
             c.patch(course+"/library", headers=h, json={"material_ids": [mid], "trashed": trash})
             assert c.get(a, headers=h, params=key).status_code == code

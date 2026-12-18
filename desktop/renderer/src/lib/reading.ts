@@ -34,6 +34,7 @@ export function recentIds(scope: string): string[] {
 export type Rect = [number, number, number, number];
 export interface Annotation {
   id: string; page: number; rotation: number; rects: Rect[];
+  color?: "amber"|"mint"|"rose"|"sky";
   quote: string; before: string; after: string; note: string;
 }
 export interface StoredReading {

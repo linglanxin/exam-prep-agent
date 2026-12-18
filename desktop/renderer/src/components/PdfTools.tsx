@@ -7,7 +7,8 @@ import type { MaterialItem } from "@/lib/types";
 import "./pdfTools.css";
 
 export type RenderedPage = { page: PDFPageProxy; viewport: ReturnType<PDFPageProxy["getViewport"]>; rotation: number };
-export type Draft = Omit<Annotation, "id" | "note">;
+export type Draft = Omit<Annotation, "id" | "note"> & {id?:string;note?:string};
+const colors={amber:"#fbbf2473",mint:"#34d39969",rose:"#fb71856b",sky:"#38bdf86b"};
 type Mode = "平移" | "选字" | "框选";
 type Target = { title: string; page: number };
 
@@ -44,11 +45,12 @@ export function usePdfTools(material: MaterialItem | null, reader?: string) {
     }
     return () => { live = false; };
   }, [id, reader, revision, query]);
-  async function save(note: string) {
+  async function save(note: string,color:Annotation["color"]) {
     if (!id || !draft) return;
     try {
-      const fresh = await api.annotate(id, {...target, ...draft, note});
-      setMarks(items => [...items, fresh]);
+      const fresh = draft.id ? await api.editAnnotation(id,draft.id,{...target,color,note})
+        : await api.annotate(id, {...target, ...draft, note,color});
+      setMarks(items => draft.id ? items.map(m=>m.id===draft.id?fresh:m) : [...items, fresh]);
       setDraft(null); setError(""); window.getSelection()?.removeAllRanges();
     } catch { setError("未保存，请检查版本或缩短选区后重试"); }
   }
@@ -130,16 +132,16 @@ export function PageOverlay({tools, canEdit}: {tools: Tools; canEdit: boolean}) 
     suffix.selectNodeContents(el); suffix.setStart(range.endContainer, range.endOffset);
     setDraft({page,rotation,rects,quote,before:prefix.toString().slice(-80),after:suffix.toString().slice(0,80)});
   }
-  function rectangle(rect: Rect, key: string, title: string) {
+  function rectangle(rect: Rect, key: string, title: string, color:Annotation["color"]="amber") {
     const [x,y,w,h] = rect;
-    return <span key={key} title={title} data-testid="reader-highlight" className="pointer-events-none absolute bg-amber-300/45 mix-blend-multiply"
-      style={{left:x*100+"%",top:y*100+"%",width:w*100+"%",height:h*100+"%"}} />;
+    return <span key={key} title={title} data-testid="reader-highlight" className="pointer-events-none absolute mix-blend-multiply"
+      style={{backgroundColor:colors[color],left:x*100+"%",top:y*100+"%",width:w*100+"%",height:h*100+"%"}} />;
   }
   return <div className="absolute inset-0" onMouseUp={select}>
     <div ref={layer} className={"study-text " + (mode === "选字" ? "" : "pointer-events-none select-none")} />
     {message && <span className="pointer-events-none absolute left-1 top-1 bg-paper/90 px-1 text-xs text-ink-600">{message}</span>}
     {marks.filter(m => m.page === page).map(m => m.rects.map((r,i) =>
-      rectangle(rotateRect(r, rotation-m.rotation), m.id+i, m.note)))}
+      rectangle(rotateRect(r, rotation-m.rotation), m.id+i, m.note,m.color)))}
     {mode === "框选" && canEdit && <div className="absolute inset-0 touch-none cursor-crosshair"
       onPointerDown={e => {
         e.currentTarget.setPointerCapture(e.pointerId); start.current = [e.clientX,e.clientY]; setBox(null);
@@ -162,17 +164,18 @@ export function PageOverlay({tools, canEdit}: {tools: Tools; canEdit: boolean}) 
   </div>;
 }
 
-export function PdfTools({doc,tools,go,offline,excerpt}: {excerpt?:(quote:string)=>void;doc: PDFDocumentProxy; tools: Tools; go:(page:number)=>void;offline:boolean}) {
+export function PdfTools({doc,tools,go,offline,excerpt,collect}: {collect?:(marks:Annotation[])=>void;excerpt?:(quote:string,page:number)=>void;doc: PDFDocumentProxy; tools: Tools; go:(page:number)=>void;offline:boolean}) {
   const [more,setMore] = useState(false);
   const [panel, setPanel] = useState("");
   const [text,setText] = useState("");
   const [rows,setRows] = useState<Target[]>([]);
   const [notice,setNotice] = useState("");
+  const [color,setColor]=useState<Annotation["color"]>("amber");
   const [note,setNote] = useState("");
   const [saving,setSaving] = useState(false);
   const sequence = useRef(0);
   const {marks,draft,mode,setMode,rotation,setRotation,setNeedle} = tools;
-  useEffect(() => { setNote(""); if (draft) setPanel(""); }, [draft]);
+  useEffect(() => { setNote(draft?.note||""); setColor(draft?.color||"amber"); if (draft) setPanel(""); }, [draft]);
   useEffect(() => () => { sequence.current++; }, [doc]);
   async function load(kind: string) {
     const token = ++sequence.current;
@@ -232,12 +235,17 @@ export function PdfTools({doc,tools,go,offline,excerpt}: {excerpt?:(quote:string
       {tools.error && <span role="alert">{tools.error}</span>}
     </div>
     {draft && canEdit && <form className="absolute inset-x-1 top-full flex flex-wrap gap-1 rounded-lg border border-line bg-paper p-2 shadow-float" onSubmit={async e => {
-      e.preventDefault(); setSaving(true); await tools.save(note); setSaving(false);
+      e.preventDefault(); setSaving(true); await tools.save(note,color); setSaving(false);
     }}>
+      <span className="self-center">第 {draft.page} 页</span>
       <input className="input min-w-0 flex-1 !h-7 !text-xs" value={note} aria-label="批注内容" maxLength={4000}
         onChange={e=>setNote(e.target.value)} placeholder="添加备注（可选）" />
-      {excerpt && <button type="button" onClick={()=>{excerpt(draft.quote);tools.setDraft(null);}}>摘到笔记</button>}
-      <button disabled={saving} className="text-clay-700">保存高亮</button>
+      <select aria-label="高亮颜色" value={color} onChange={e=>setColor(e.target.value as Annotation["color"])}>
+        <option value="amber">琥珀黄</option><option value="mint">薄荷绿</option>
+        <option value="rose">玫瑰红</option><option value="sky">天蓝</option>
+      </select>
+      {excerpt && <button type="button" onClick={()=>{excerpt(draft.quote,draft.page);tools.setDraft(null);}}>摘到笔记</button>}
+      <button disabled={saving} className="text-clay-700">{draft.id?"保存修改":"保存高亮"}</button>
       <button type="button" onClick={() => tools.setDraft(null)}>取消</button>
     </form>}
     {panel && <div className="absolute inset-x-1 top-full max-h-60 overflow-auto rounded-lg border border-line bg-paper p-2 shadow-card">
@@ -249,10 +257,13 @@ export function PdfTools({doc,tools,go,offline,excerpt}: {excerpt?:(quote:string
       {notice}
       {rows.map((r,i)=><button key={i} className="block w-full truncate p-1 text-left hover:bg-raised"
         onClick={()=>{go(r.page);setPanel("");}}>第 {r.page} 页 · {r.title}</button>)}
+      {panel==="批注" && canEdit && collect && marks.length>0 && <button
+        onClick={()=>{collect([...marks].sort((a,b)=>a.page-b.page));setPanel("");}}>汇总到笔记</button>}
       {panel==="批注" && (!marks.length ? "选中文字或框选区域后保存高亮" : marks.map(m =>
         <div className="flex gap-2 p-1" key={m.id}>
           <button className="min-w-0 flex-1 truncate text-left hover:bg-raised" title={m.quote}
             onClick={()=>{go(m.page);setPanel("");}}>第 {m.page} 页 · {m.note || m.quote || "框选区域"}</button>
+          {canEdit && <button onClick={()=>tools.setDraft(m)}>编辑</button>}
           {canEdit && <button onClick={async()=>{if(await studyDialog("删除批注","这条批注删除后无法恢复。","删除")) void tools.remove(m);}}>删除</button>}
         </div>))}
     </div>}
