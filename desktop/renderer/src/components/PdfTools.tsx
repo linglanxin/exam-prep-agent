@@ -1,3 +1,4 @@
+import {studyDialog} from "@/components/studyDialog";
 import { useEffect, useRef, useState } from "react";
 import type { PDFDocumentProxy, PDFPageProxy } from "pdfjs-dist";
 import { api } from "@/lib/api";
@@ -162,6 +163,7 @@ export function PageOverlay({tools, canEdit}: {tools: Tools; canEdit: boolean}) 
 }
 
 export function PdfTools({doc,tools,go,offline,excerpt}: {excerpt?:(quote:string)=>void;doc: PDFDocumentProxy; tools: Tools; go:(page:number)=>void;offline:boolean}) {
+  const [more,setMore] = useState(false);
   const [panel, setPanel] = useState("");
   const [text,setText] = useState("");
   const [rows,setRows] = useState<Target[]>([]);
@@ -216,9 +218,12 @@ export function PdfTools({doc,tools,go,offline,excerpt}: {excerpt?:(quote:string
     else setPanel(kind);
   }
   const canEdit = !offline && tools.canWrite;
-  return <div className="relative z-20 shrink-0 border-b border-line bg-paper px-2 py-1 text-xs text-ink-700"
+  return <div className="study-actions min-w-0 flex-1 text-xs text-ink-700"
     onKeyDown={e => e.stopPropagation()}>
-    <div className="flex flex-wrap items-center gap-1">
+    <button className="compact-tools reader-action" aria-expanded={more}
+      onClick={()=>{setMore(!more);setPanel("");}}>{mode} · 工具 ▾</button>
+    <div className={"reader-tool-list flex items-center gap-1 whitespace-nowrap"+(more?" expanded":"")}
+      onClick={()=>setMore(false)}>
       {(["选字","平移","框选"] as const).map(m => <button key={m} className="reader-action" aria-pressed={mode===m}
         disabled={m==="框选" && !canEdit} onClick={() => setMode(m)}>{m}</button>)}
       <button className="reader-action" onClick={() => setRotation((rotation+90)%360)}>旋转</button>
@@ -226,7 +231,7 @@ export function PdfTools({doc,tools,go,offline,excerpt}: {excerpt?:(quote:string
         onClick={() => toggle(k)}>{k}{k==="批注" ? " "+marks.length : ""}</button>)}
       {tools.error && <span role="alert">{tools.error}</span>}
     </div>
-    {draft && canEdit && <form className="flex gap-2 py-1" onSubmit={async e => {
+    {draft && canEdit && <form className="absolute inset-x-1 top-full flex flex-wrap gap-1 rounded-lg border border-line bg-paper p-2 shadow-float" onSubmit={async e => {
       e.preventDefault(); setSaving(true); await tools.save(note); setSaving(false);
     }}>
       <input className="input min-w-0 flex-1 !h-7 !text-xs" value={note} aria-label="批注内容" maxLength={4000}
@@ -248,7 +253,7 @@ export function PdfTools({doc,tools,go,offline,excerpt}: {excerpt?:(quote:string
         <div className="flex gap-2 p-1" key={m.id}>
           <button className="min-w-0 flex-1 truncate text-left hover:bg-raised" title={m.quote}
             onClick={()=>{go(m.page);setPanel("");}}>第 {m.page} 页 · {m.note || m.quote || "框选区域"}</button>
-          {canEdit && <button onClick={()=>{if(window.confirm("删除这条批注？")) void tools.remove(m);}}>删除</button>}
+          {canEdit && <button onClick={async()=>{if(await studyDialog("删除批注","这条批注删除后无法恢复。","删除")) void tools.remove(m);}}>删除</button>}
         </div>))}
     </div>}
   </div>;

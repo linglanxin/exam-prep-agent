@@ -1,3 +1,4 @@
+import {studyDialog} from "@/components/studyDialog";
 import {useState} from "react";
 
 const routes:Record<string,string>={
@@ -18,8 +19,8 @@ export function ClientSettings({offline}:{offline:boolean}) {
   const bridge=window.desktopBridge?.studyBridge;
   async function run(op:string) {
     if(!bridge || busy || offline) return;
-    if(op==="client-logout" && !window.confirm("退出本软件独立目录中的 Codex 登录？下次使用需重新登录。")) return;
-    if(op==="client-test" && !window.confirm("仅向官方 Codex 发送一次「请回复 OK」。使用 ChatGPT 账号额度，不带课件。继续吗？")) return;
+    if(op==="client-logout" && !await studyDialog("退出 Codex","仅退出本软件独立目录中的登录。下次使用需重新登录。","退出")) return;
+    if(op==="client-test" && !await studyDialog("测试 Codex","仅向官方 Codex 发送一次「请回复 OK」。使用 ChatGPT 账号额度，不带课件。","发送测试")) return;
     setBusy(op);setError("");
     if(op==="client-status") {
       void bridge("client-inventory").then(value=>setInventory(value as Record<string,string>))

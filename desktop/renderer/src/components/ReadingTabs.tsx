@@ -3,7 +3,8 @@ import { useEffect, useState } from "react";
 import type { MaterialItem } from "@/lib/types";
 import { readerKey, readPreference, savePreference } from "@/lib/reading";
 
-export function ReadingTabs({ scope, materials, active, page, back, open, focus, toggleFocus, onMarks, offline }: {
+export function ReadingTabs({ scope, materials, active, page, back, open, focus, toggleFocus, onMarks, offline, compare }: {
+  compare?: React.ReactNode;
   onMarks: (marks: number[]) => void; offline: boolean;
   scope: string; materials: MaterialItem[]; active: MaterialItem; page: number;
   back?: () => void; open: (m: MaterialItem, page?: number) => void;
@@ -63,6 +64,7 @@ export function ReadingTabs({ scope, materials, active, page, back, open, focus,
       setClosed(prev => prev.slice(0,-1));
       if (m) open(m);
     }}>重开</button>}
+    {compare}
     <button disabled={offline} className="icon-btn" aria-label="本页书签" title="本页书签" aria-pressed={marked} onClick={() => {
       const next = marked ? marks.filter(p => p !== page) : [...marks, page].sort((a, b) => a - b);
       savePreference(key, next);

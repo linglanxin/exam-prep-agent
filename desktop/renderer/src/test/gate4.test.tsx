@@ -334,6 +334,9 @@ describe("Verification Gate 4 — Desktop Frontend Automated Suite", () => {
     // Enter subject -> local PDF preview renders while local-only import is enabled
     fireEvent.click(await screen.findByText("操作系统"));
     await waitFor(() => expect(screen.getByTestId("pdf-preview-pane")).toBeInTheDocument());
+    const uploadToggle=screen.getByTestId("section-toggle-upload");
+    expect(uploadToggle).toHaveAttribute("aria-expanded","false");
+    fireEvent.click(uploadToggle);
     expect(screen.getByTestId("upload-material-input")).toBeEnabled();
     expect(screen.getByTestId("upload-material-input")).toHaveAttribute("accept",".pdf,.md,.markdown");
 

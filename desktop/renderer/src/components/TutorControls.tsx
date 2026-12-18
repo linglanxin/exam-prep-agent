@@ -1,3 +1,4 @@
+import {studyDialog} from "@/components/studyDialog";
 import {useEffect, useRef, useState} from "react";
 import {api} from "@/lib/api";
 import type {ChatBadge, CitationSource, MaterialItem, WebSource} from "@/lib/types";
@@ -117,15 +118,15 @@ export function useTutorControls(key:string, file:MaterialItem|null, page:number
     const next=sessions.map(s=>s.id===current.id?{...s,deleted:true}:s);
     setSessions(next.every(s=>s.deleted)?[fresh(),...next]:next);
   }
-  function rename() {
-    const value=window.prompt("会话名称",current.name)?.trim();
+  async function rename() {
+    const value=await studyDialog("会话名称","为这段对话取一个容易查找的名字。","保存",current.name);
     if(value) setSessions(sessions.map(s=>s===current?{...s,name:value.slice(0,60)}:s));
   }
   return {kind,setKind,quote,setQuote,locked,lock,reading,ready,storageError,current,sessions,activate,remove,rename,setMessages,controller};
 }
 
 export function TutorControls({t,busy,reset,model}:{t:ReturnType<typeof useTutorControls>;busy:boolean;reset:()=>void;model:string}) {
-  return <div className="space-y-1.5 text-xs text-ink-700">
+  return <div className="study-actions space-y-1.5 text-xs text-ink-700">
     <div className="flex items-center gap-2">
       <select aria-label="历史会话" disabled={busy} className="min-w-0 flex-1 truncate bg-transparent"
         value={t.current.id} onChange={e=>{reset();t.activate(e.target.value);}}>

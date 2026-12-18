@@ -576,18 +576,10 @@ export function PdfPreviewPane({
       className="flex h-full flex-col bg-stage focus:outline-none"
       data-testid="pdf-preview-pane"
     >
-      {pdfDoc && <PdfTools excerpt={onExcerpt} doc={pdfDoc} tools={tools} offline={offline} go={onPageChange} />}
-      {/* Top Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-paper/90 px-3.5 py-2 backdrop-blur-sm">
-        <div className="min-w-0 flex-1">
-          <p className="truncate text-[13.5px] font-semibold text-ink-900" title={material.filename}>
-            {material.filename}
-          </p>
-          <p className="truncate text-[11px] text-ink-400">
-            滚动至页尾翻页 · Ctrl+滚轮缩放 · 平移模式可拖动页面
-          </p>
-        </div>
-        <div className="flex shrink-0 items-center gap-1.5">
+      <div className="pdf-bar relative z-20 flex shrink-0 items-center gap-1 border-b border-line bg-paper px-2 py-1">
+        <span className="bar-label max-w-24 truncate text-xs font-medium text-ink-700" title={material.filename}>{material.filename}</span>
+        {pdfDoc && <PdfTools excerpt={onExcerpt} doc={pdfDoc} tools={tools} offline={offline} go={onPageChange} />}
+        <div className="ml-auto flex shrink-0 items-center gap-1">
           <button
             type="button"
             data-testid="pdf-view-mode-toggle"
@@ -600,7 +592,7 @@ export function PdfPreviewPane({
             }`}
           >
             {isSlideMode ? <MonitorPlay className="h-3.5 w-3.5" /> : <ScrollText className="h-3.5 w-3.5" />}
-            {isSlideMode ? "幻灯舞台" : "文档视图"}
+            <span className="bar-label">{isSlideMode ? "幻灯舞台" : "文档视图"}</span>
           </button>
 
           <div className="inline-flex h-7 items-center rounded border border-line-strong bg-raised shadow-card">
@@ -636,12 +628,12 @@ export function PdfPreviewPane({
           {onOpenRawFile && (
             <button
               type="button"
-              data-testid="open-raw-file-btn"
+              title="用系统默认程序打开原件" data-testid="open-raw-file-btn"
               onClick={() => onOpenRawFile(material)}
               className="btn-secondary btn-sm !h-7 !px-2.5 !text-xs"
             >
               <ExternalLink className="h-3.5 w-3.5" />
-              用系统默认程序打开原件
+              <span className="sr-only">用系统默认程序打开原件</span>
             </button>
           )}
         </div>
@@ -706,7 +698,7 @@ export function PdfPreviewPane({
                     className="btn-secondary btn-sm !h-8 !border-cinnabar-200 !text-xs !text-cinnabar-700 hover:!bg-cinnabar-100/50"
                   >
                     <ExternalLink className="h-3.5 w-3.5" />
-                    用系统默认程序打开原件
+                    <span className="sr-only">用系统默认程序打开原件</span>
                   </button>
                 )}
               </div>

@@ -1,3 +1,4 @@
+import {studyDialog} from "@/components/studyDialog";
 import { useEffect, useRef, useState } from "react";
 import { api, fetchLocalBinary } from "@/lib/api";
 import { isMarkdown } from "@/lib/materialFiles";
@@ -61,7 +62,7 @@ export function useNotes(sid:string,scope:string,materials:MaterialItem[],offlin
     setDraft(next); setDirty(false); setBlocked(false); setNotice(""); savePreference(key,null);
   }
   async function select(id:string) {
-    if (busy || (dirty && !window.confirm("放弃未保存的修改？"))) return;
+    if (busy || (dirty && !await studyDialog("切换笔记","当前笔记还有未保存的修改。","放弃修改"))) return;
     const file = files.find(m=>m.material_id===id);
     if (!file) {reset();return;}
     setBusy(true);
@@ -212,7 +213,7 @@ export function NoteDesk({notes:n,active,page}:{notes:ReturnType<typeof useNotes
     setTimeout(()=>URL.revokeObjectURL(url),10000);
     n.setNotice(unresolved.length?"未转换："+unresolved.join("、"):"已导出笔记，引用附件需另行放到同目录。");
   }
-  return <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-auto p-3 text-sm">
+  return <div className="study-actions flex min-h-0 flex-1 flex-col gap-3 overflow-auto p-3 text-sm">
     {n.notice && <p role="status" className="break-words text-xs text-clay-700">{n.notice}</p>}
     {n.panel==="笔记" ? <>
       <div className="flex gap-1">

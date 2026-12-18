@@ -1,3 +1,4 @@
+import {studyDialog} from "@/components/studyDialog";
 import {historyFor, TutorControls, useTutorControls, type ReadingScope, type Message} from "@/components/TutorControls";
 import {streamChat} from "@/lib/api";
 import {
@@ -233,7 +234,7 @@ export function Workspace({ subject, offlineMode, llmSettings, initialJump, onJu
   const [task, setTask] = useState<LocalTaskStatus | null>(null);
   const [batchProgress, setBatchProgress] = useState<BatchUploadProgress | null>(null);
   const [isDragging, setIsDragging] = useState(false);
-  const [uploadSectionCollapsed, setUploadSectionCollapsed] = useState(false);
+  const [uploadSectionCollapsed, setUploadSectionCollapsed] = useState(true);
   const [chapterSectionCollapsed, setChapterSectionCollapsed] = useState(false);
   const [materialSectionCollapsed, setMaterialSectionCollapsed] = useState(false);
   const [collapsedCategories, setCollapsedCategories] = useState<Record<string, boolean>>({});
@@ -509,6 +510,7 @@ export function Workspace({ subject, offlineMode, llmSettings, initialJump, onJu
       setImportSummary("没有可导入的资料，请检查文件格式");
       return;
     }
+    setUploadSectionCollapsed(false);
     setImportSummary("");
     setTask(null);
     skippedRef.current += skipped + entries.length - eligible.length;
@@ -768,7 +770,7 @@ export function Workspace({ subject, offlineMode, llmSettings, initialJump, onJu
     setFollow(undefined);
     const terms=mode==="concept"?[subject.book_title,subject.name,text].filter(Boolean).join(" "):
       subject.name+" "+text+" 题解 site:csdn.net OR site:cnblogs.com";
-    const allow_web=!useCodex && llmSettings?.supports_web_search && window.confirm("本地证据不足时，允许联网搜索以下内容吗？取消将禁用本轮联网。\n"+terms);
+    const allow_web=!useCodex && llmSettings?.supports_web_search && !!await studyDialog("允许本轮联网核实？","本地证据不足时将搜索以下内容。取消则仅检索本地资料。\n"+terms,"允许搜索");
     setSending(true);setErrorBanner(null);setPartial("");setPackPreview(null);
     packSequence.current++;
     setMessages(prev=>[...prev,{id:"u"+id,role:"user",content:text,reading,mode,hadImage:!!image},
@@ -958,8 +960,7 @@ export function Workspace({ subject, offlineMode, llmSettings, initialJump, onJu
             <span className="text-[11px] text-ink-500">单个文件 ≤ 50 MB</span>
           </div>
 
-          {!uploadSectionCollapsed && (
-            <div className="mt-2 space-y-2">
+          <div hidden={uploadSectionCollapsed} className="mt-2 space-y-2">
               <div
                 data-testid="upload-dropzone"
                 onDragOver={(e) => {
@@ -1007,8 +1008,8 @@ export function Workspace({ subject, offlineMode, llmSettings, initialJump, onJu
                     <p className="break-all">{entry.relativePath || entry.file.name} · {reason}</p>
                     <div className="flex flex-wrap gap-2 text-clay-700">
                       {reason === "同路径内容已变" && existing?.revision_id && <button disabled={localReadOnly}
-                        title="旧版和旧题目将移入回收站" onClick={() => {
-                          if (!existing.revision_id || !window.confirm("更新此资料？旧版及其关联题目将移入回收站，可作为独立副本恢复。")) return;
+                        title="旧版和旧题目将移入回收站" onClick={async () => {
+                          if (!existing.revision_id || !await studyDialog("更新资料","旧版及其关联题目将移入回收站，可作为独立副本恢复。","更新版本")) return;
                           remove();
                           enqueueFilesUpload([{ ...entry, replace: { id: existing.material_id, revision: existing.revision_id } }]);
                         }}>更新版本</button>}
@@ -1086,8 +1087,7 @@ export function Workspace({ subject, offlineMode, llmSettings, initialJump, onJu
                   {task.error && <p className="mt-1 text-cinnabar-600">{task.error.message}</p>}
                 </div>
               )}
-            </div>
-          )}
+          </div>
         </div>
 
         <div className="space-y-4 p-3">
@@ -1326,22 +1326,20 @@ export function Workspace({ subject, offlineMode, llmSettings, initialJump, onJu
         {activeMaterial && <ReadingTabs scope={scope} materials={materials} active={activeMaterial}
           offline={localReadOnly} onMarks={bookmarks => persist(activeMaterial,{bookmarks})}
           page={previewPage} back={history.length ? goBack : undefined} open={openAt}
-          focus={focus} toggleFocus={() => setFocus(value => !value)} />}
-        {activeMaterial && materials.length > 1 && <div className="flex items-center gap-2 border-b border-line bg-paper px-2 py-1 text-xs">
-          <label className="flex min-w-0 flex-1 items-center gap-2">对照
-            <select aria-label="分屏对照" className="min-w-0 flex-1 truncate bg-transparent" value={side?.material_id || ""}
-              onChange={e => {
+          focus={focus} toggleFocus={() => setFocus(value => !value)}
+          compare={materials.length > 1 && <label className="relative cursor-pointer rounded px-1.5 py-1 text-clay-700 hover:bg-paper focus-within:ring-2 focus-within:ring-clay-400">
+            {side ? "对照中" : "对照"} ▾
+            <select aria-label="分屏对照" className="absolute inset-0 w-full cursor-pointer opacity-0"
+              value={side?.material_id || ""} onChange={e=>{
                 const next = materials.find(m => m.material_id === e.target.value);
                 setSideId(next?.material_id || "");
                 setSidePage(next ? lastPage(scope,next) : 1);
               }}>
-              <option value="">选择第二份资料</option>
+              <option value="">{side ? "关闭分屏" : "选择第二份资料"}</option>
               {materials.filter(m=>m.material_id!==activeMaterial.material_id).map(m=>
                 <option key={m.material_id} value={m.material_id}>{[m.folder,m.display_name || m.filename].filter(Boolean).join("/")}</option>)}
             </select>
-          </label>
-          {side && <button onClick={() => setSideId("")}>关闭分屏</button>}
-        </div>}
+          </label>} />}
         <div className="flex min-h-0 flex-1 overflow-auto">
         <div onMouseUp={e=>{
           const sel=window.getSelection();
@@ -1370,7 +1368,7 @@ export function Workspace({ subject, offlineMode, llmSettings, initialJump, onJu
             citationJumpKey={citationJumpKey}
             regenerating={Boolean(activeMaterial && regeneratingId === activeMaterial.material_id)}
             onPageChange={setPreviewPage}
-            onRetryConvert={(m) => void handleRegeneratePreview(m)}
+            onRetryConvert={offlineMode ? undefined : (m) => void handleRegeneratePreview(m)}
             onOpenRawFile={(m) => void handleOpenRawFile(m)}
           />
         )}
@@ -1538,10 +1536,10 @@ export function Workspace({ subject, offlineMode, llmSettings, initialJump, onJu
                           queryInput.current?.focus();
                         }
                       }}>追问</button>}
-                    <button disabled={sending || !!follow || !canOnlineChat} onClick={()=>{
+                    <button disabled={sending || !!follow || !canOnlineChat} onClick={async()=>{
                       const prior=messages[index-1];
                       if(prior?.hadImage) {setErrorBanner("请重新附加原截图后提问。");return;}
-                      if(prior?.reading && prior.mode && window.confirm("将按原范围重新发送，可能重复计费。继续吗？"))
+                      if(prior?.reading && prior.mode && await studyDialog("重试提问","将按原范围重新发送，可能重复计费。","重新发送"))
                         void send(prior.content,prior.reading,prior.mode);
                     }}>重试</button>
                   </div>
@@ -1604,7 +1602,9 @@ export function Workspace({ subject, offlineMode, llmSettings, initialJump, onJu
             )
           )}
 
-          {sending && <div className="whitespace-pre-wrap break-words text-sm">{partial||"正在检索资料，等待回答…"}</div>}
+          {sending && <div className="break-words text-sm" aria-busy="true">
+            {partial ? <MarkdownMath content={partial}/> : useCodex ? "正在等待 Codex 返回完整回答…" : "正在检索资料，等待回答…"}
+          </div>}
 
           {packPreview && (
             <div data-testid="prompt-pack-preview" className="card border-clay-200 bg-clay-50/50 p-3.5 text-xs">

@@ -155,8 +155,7 @@ export function Settings({ offlineMode, onSettingsUpdated }: SettingsProps) {
         </span>
       </header>
 
-      <ClientSettings offline={offlineMode} />
-      <ExternalConnections offline={offlineMode} />
+
       {/* 5-Column Provider Selector Tiles */}
       <section aria-label="选择 API 供应商">
         <p className="label">选择 API 供应商</p>
@@ -309,6 +308,11 @@ export function Settings({ offlineMode, onSettingsUpdated }: SettingsProps) {
           </button>
         </div>
       </form>
+      <details className="card space-y-4 p-4">
+        <summary className="cursor-pointer font-medium text-ink-800">高级设置 · Codex 登录与外部工具连接</summary>
+        <ClientSettings offline={offlineMode} />
+        <ExternalConnections offline={offlineMode} />
+      </details>
     </div>
   );
 }

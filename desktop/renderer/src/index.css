@@ -316,3 +316,31 @@
   background: #193533;
   color: #eff9f6;
 }
+
+.study-dialog {
+  @apply m-auto w-[min(26rem,90vw)] rounded-xl border border-line bg-paper p-5 text-ink-900 shadow-float;
+}
+.study-dialog::backdrop { @apply bg-ink-900/40 backdrop-blur-[2px]; }
+.study-actions :where(button:not([class]), button[class="text-clay-700"]) {
+  @apply shrink-0 rounded border border-line bg-raised px-2 py-1 text-xs font-medium text-ink-700 transition hover:border-clay-200 hover:bg-clay-50 hover:text-clay-700 disabled:cursor-not-allowed disabled:opacity-50;
+}
+.study-actions select:not(.input) {
+  @apply min-w-0 rounded border border-line bg-raised px-1 py-1 text-xs text-ink-700;
+}
+.study-actions :where(button,select):focus-visible { @apply outline outline-2 outline-clay-400; }
+.pdf-bar { container-type: inline-size; }
+@container (max-width: 620px) {
+  .pdf-bar .reader-action { padding-inline: 4px; }
+}
+
+.pdf-bar .compact-tools { display:none; }
+@container (max-width: 690px) {
+  .pdf-bar .bar-label { @apply sr-only; }
+}
+@container (max-width: 465px) {
+  .pdf-bar .compact-tools { display:block; white-space:nowrap; padding-inline:1px; }
+  .pdf-bar .reader-tool-list { display:none; }
+  .pdf-bar .reader-tool-list.expanded {
+    @apply absolute inset-x-1 top-full flex flex-wrap rounded-lg border border-line bg-paper p-2 shadow-float;
+  }
+}
