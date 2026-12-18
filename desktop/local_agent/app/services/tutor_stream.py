@@ -1,6 +1,7 @@
 """One immutable provider configuration and one event queue per reading request."""
 import asyncio
 from copy import copy
+from dataclasses import replace
 import json
 from threading import Event
 
@@ -22,9 +23,11 @@ async def stream_events(agent, subject_id, payload, token):
             current = copy(agent)
             router = copy(agent.llm_router)
             cfg = router.load_runtime_config()
+            expected = "deepseek-flash" if payload.get("image_base64") and cfg.provider=="deepseek" else cfg.reasoning_model
             if (payload.pop("source_id") != router.source_id(cfg) or
-                    (payload.pop("provider"), payload.pop("model")) != (cfg.provider, cfg.reasoning_model)):
+                    (payload.pop("provider"), payload.pop("model")) != (cfg.provider, expected)):
                 raise AppError(400, "INVALID_REQUEST", "AI 来源已改变，请重新打开工作台")
+            cfg = replace(cfg, reasoning_model=expected)
             router.load_runtime_config = lambda: cfg
             current.llm_router = copy(router)
             def complete(system, user, images=None):

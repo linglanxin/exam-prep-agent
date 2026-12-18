@@ -25,7 +25,7 @@ def test_scoped_stream_and_lexical_recovery(tmp_path):
         data = dict(query="快速排序", page=15, materials=[version], selection="这是划选",
                     history=[dict(question="前文问题", answer="之前回答 [S4]")])
         settings = client.get("/local/settings/llm").json()
-        assert not settings["accepts_image"] and not settings["supports_web_search"]
+        assert settings["accepts_image"] and not settings["supports_web_search"]
         stream = dict(**data, source_id=settings["source_id"], request_id="turn", session_id="session", provider="deepseek", model="deepseek-v4-pro")
         events = [json.loads(line) for line in client.post(url+"/chat/stream", json=stream).text.splitlines()]
         assert [e["type"] for e in events] == ["start","retrieval","delta","result","done"]
@@ -143,3 +143,41 @@ def test_local_chinese_excerpt_followup_and_search_pages(tmp_path):
         assert first["total"] == 84 and len(first["hits"]) == 80
         assert [h["preview_page_no"] for h in second["hits"]] == [81,82,83,84]
         assert client.get(url, params={**params, "pages":False}).json()["total"] == 1
+
+
+def test_image_stream_requires_explicit_flash_and_drops_metadata(tmp_path):
+    import base64
+    import io
+    from PIL import Image
+    calls = []
+    def answer(cfg, system, question, images):
+        calls.append((cfg.reasoning_model, images))
+        return "完成"
+    app = create_app(settings=Settings(data_dir=tmp_path, local_api_token=LOCAL_TOKEN),
+                     allow_com=False, llm_reasoning_fn=answer)
+    with TestClient(app, headers=HEADERS) as client:
+        sid = app.state.store.create_subject("测试")["subject_id"]
+        settings = client.get("/local/settings/llm").json()
+        path = f"/local/subjects/{sid}/chat/stream"
+        for kind in ("jpeg","png"):
+            image=io.BytesIO()
+            Image.new("RGB",(32,24)).save(image,format=kind)
+            payload=dict(query="求解",mode="solve_problem",session_id="id",request_id=kind,
+                         source_id=settings["source_id"],provider="deepseek",model="deepseek-flash",
+                         image_base64="data:image/"+kind+";base64,"+base64.b64encode(image.getvalue()).decode())
+            assert '"type": "done"' in client.post(path,json=payload).text
+            assert calls[-1][0]=="deepseek-flash" and Image.open(io.BytesIO(calls[-1][1][0])).format=="PNG"
+            assert '"type": "error"' in client.post(path,json=dict(payload,model="deepseek-v4-pro")).text
+        assert len(calls)==2
+
+
+def test_reference_search_prefers_exact_title_and_ignores_html():
+    from app.services.reference_search import wikipedia
+    import httpx
+    def handle(request):
+        assert request.url.host=="zh.wikipedia.org" and "authorization" not in request.headers
+        return httpx.Response(200,json={"query":{"search":[
+            {"title":"银行家算法","snippet":"<b>银行家算法</b>用于资源分配，有助于避免死锁。"},
+            {"title":"无关页面","snippet":"这里并不讨论银行家算法的实际实现与应用。"}]}})
+    hits=wikipedia(None,"什么是银行家算法？",transport=httpx.MockTransport(handle))
+    assert len(hits)==1 and "<b>" not in hits[0]["snippet"]

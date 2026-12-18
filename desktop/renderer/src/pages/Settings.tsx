@@ -264,12 +264,12 @@ export function Settings({ offlineMode, onSettingsUpdated }: SettingsProps) {
           <label className="flex cursor-pointer items-center gap-2">
             <input
               type="checkbox"
-              disabled checked={supportsWebSearch}
+              disabled={offlineMode} checked={supportsWebSearch}
               onChange={(e) => setSupportsWebSearch(e.target.checked)}
               className="h-4 w-4 rounded accent-clay-500"
             />
             <Globe className="h-3.5 w-3.5 text-ink-500" />
-            <span>{supportsWebSearch ? "可授权联网核实" : "未接入可验证的搜索渠道"}</span>
+            <span>允许逐次确认后检索中文维基百科</span>
           </label>
 
           <label className="flex cursor-pointer items-center gap-2">

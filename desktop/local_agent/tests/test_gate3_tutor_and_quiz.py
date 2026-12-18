@@ -168,7 +168,7 @@ def test_gate3_concept_miss_web_verified_and_unsupported_provider(tmp_path: Path
         assert b_web["warning_banner"] == WEB_SUPPLEMENT_BANNER
         assert b_web["answer_md"].startswith(WEB_SUPPLEMENT_BANNER)
         assert len(web_queries) == 1
-        assert "数据结构（C语言版）" in web_queries[0]
+        assert web_queries[0] == "拜占庭容错协议的核心容错阈值是什么？"
         assert len(b_web["web_sources"]) == 1
         assert b_web["web_sources"][0]["url"] == "https://example.edu.cn/pbft-overview"
 
@@ -241,7 +241,7 @@ def test_gate3_solve_problem_three_tier_ladder(tmp_path: Path) -> None:
         b2 = r_tier2.json()
         assert b2["badge"] == "web_search"
         assert len(web_calls) == 1
-        assert "csdn.net" in web_calls[0]
+        assert web_calls[0] == "求解一道背包动态规划陌生题目"
         assert len(b2["web_sources"]) == 1
         assert "15" in b2["answer_md"]
 

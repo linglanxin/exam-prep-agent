@@ -19,6 +19,7 @@ import type { MaterialItem } from "@/lib/types";
 
 interface PdfPreviewPaneProps {
   reader?: string;
+  onCrop?: (image:File,page:number)=>void;
   onCollect?: (marks:import("@/lib/reading").Annotation[])=>void;
   onExcerpt?: (quote:string,page:number)=>void;
   offline?: boolean;
@@ -82,7 +83,7 @@ async function ensurePdfjsConfigured(pdfjs: typeof import("pdfjs-dist")): Promis
 }
 
 export function PdfPreviewPane({
-  reader, offline = false, onZoom, onExcerpt, onCollect,
+  reader, offline = false, onZoom, onExcerpt, onCollect, onCrop,
   storageKey,
   material,
   targetPage,
@@ -576,7 +577,22 @@ export function PdfPreviewPane({
     >
       <div className="pdf-bar relative z-20 flex shrink-0 items-center gap-1 border-b border-line bg-paper px-2 py-1">
         <span className="bar-label max-w-24 truncate text-xs font-medium text-ink-700" title={material.filename}>{material.filename}</span>
-        {pdfDoc && <PdfTools collect={onCollect} excerpt={onExcerpt} doc={pdfDoc} tools={tools} offline={offline} go={onPageChange} />}
+        {pdfDoc && <PdfTools crop={onCrop ? ()=>{
+          const draft=tools.draft;
+          if(!draft || draft.id || draft.quote || draft.rotation!==rotation)return false;
+          const canvas=isSlideMode ? (draft.page===targetPage ? canvasRef.current : null)
+            : containerRef.current?.querySelector<HTMLCanvasElement>('[data-reader-page="'+draft.page+'"] canvas');
+          if(!canvas || !canvas.width)return false;
+          const [x,y,w,h]=draft.rects[0];
+          const image=document.createElement("canvas");
+          image.width=Math.max(1,Math.round(w*canvas.width));image.height=Math.max(1,Math.round(h*canvas.height));
+          image.getContext("2d")!.drawImage(canvas,x*canvas.width,y*canvas.height,w*canvas.width,h*canvas.height,
+            0,0,image.width,image.height);
+          const data=image.toDataURL("image/png").split(",")[1];
+          if(!data)return false;
+          onCrop(new File([Uint8Array.from(atob(data),ch=>ch.charCodeAt(0))],"选区.png",{type:"image/png"}),draft.page);
+          return true;
+        }:undefined} collect={onCollect} excerpt={onExcerpt} doc={pdfDoc} tools={tools} offline={offline} go={onPageChange} />}
         <div className="ml-auto flex shrink-0 items-center gap-1">
           <button
             type="button"

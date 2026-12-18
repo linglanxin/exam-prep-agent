@@ -737,8 +737,8 @@ export function Workspace({ subject, offlineMode, llmSettings, initialJump, onJu
     if(!canOnlineChat || useCodex || !llmSettings?.accepts_image) {
       setErrorBanner("此来源仅支持文字，请粘贴文字或使用原文选区。");return;
     }
-    if(file.type!=="image/png" || file.size>5*1024*1024) {
-      setErrorBanner("请使用 5 MB 内的 PNG 截图。");return;
+    if(!["image/png","image/jpeg"].includes(file.type) || file.size>5*1024*1024) {
+      setErrorBanner("请使用 5 MB 内的 PNG 或 JPEG 图片。");return;
     }
     setErrorBanner(null);
     const input=new FileReader();
@@ -768,9 +768,8 @@ export function Workspace({ subject, offlineMode, llmSettings, initialJump, onJu
     const id=crypto.randomUUID();
     const request=buildRequest(text,reading,mode);
     setFollow(undefined);
-    const terms=mode==="concept"?[subject.book_title,subject.name,text].filter(Boolean).join(" "):
-      subject.name+" "+text+" 题解 site:csdn.net OR site:cnblogs.com";
-    const allow_web=!useCodex && llmSettings?.supports_web_search && !!await studyDialog("允许本轮联网核实？","本地证据不足时将搜索以下内容。取消则仅检索本地资料。\n"+terms,"允许搜索");
+    const terms=text;
+    const allow_web=!useCodex && llmSettings?.supports_web_search && !!await studyDialog("允许本轮联网核实？","本地证据不足时，将从本轮问题提取关键词发往中文维基百科。取消则禁用本轮联网检索。\n"+terms,"允许搜索");
     setSending(true);setErrorBanner(null);setPartial("");setPackPreview(null);
     packSequence.current++;
     setMessages(prev=>[...prev,{id:"u"+id,role:"user",content:text,reading,mode,hadImage:!!image},
@@ -786,7 +785,7 @@ export function Workspace({ subject, offlineMode, llmSettings, initialJump, onJu
         res=await bridge("client-ask",{id,subject:subject.subject_id,context:request}) as ChatResponse;
       } else {
         const payload={...request,session_id:tutor.current.id,request_id:id,allow_web,
-          source_id:llmSettings!.source_id,image_base64:image,provider:llmSettings!.provider,model:llmSettings!.reasoning_model};
+          source_id:llmSettings!.source_id,image_base64:image,provider:llmSettings!.provider,model:image && llmSettings!.provider==="deepseek"?"deepseek-flash":llmSettings!.reasoning_model};
         res=await streamChat(subject.subject_id,payload,controller.signal,delta=>{
           if(!controller.signal.aborted) {progress+=delta;setPartial(progress);}
         });
@@ -1393,6 +1392,11 @@ export function Workspace({ subject, offlineMode, llmSettings, initialJump, onJu
             storageKey={activeMaterial ? readerKey(scope, activeMaterial) : undefined}
             key={activeMaterial?.revision_id}
             reader={readerId} offline={localReadOnly}
+            onCrop={canOnlineChat && !useCodex && llmSettings?.accepts_image && !sending ? (image,page)=>{
+              setPreviewPage(page); setFocus(false); notes.setPanel("AI");setFollow(undefined);
+              tutor.lock(null);tutor.setKind("当前页");setChatMode("solve_problem");attach(image);
+              requestAnimationFrame(()=>queryInput.current?.focus());
+            }:undefined}
             onCollect={marks=>activeMaterial && collect(activeMaterial,marks)}
             onExcerpt={(quote,page)=>activeMaterial && excerpt(activeMaterial,page,quote)}
             onZoom={zoom => activeMaterial && persist(activeMaterial,{zoom})}
@@ -1675,7 +1679,8 @@ export function Workspace({ subject, offlineMode, llmSettings, initialJump, onJu
 
           <div className="rounded-lg border border-line-strong bg-raised p-2.5 shadow-lift transition focus-within:border-clay-400 focus-within:shadow-focus">
             {attachment && <div className="mb-1 flex items-center gap-2 text-xs">
-              <img className="max-h-24 max-w-full object-contain" src={attachment} alt="待发送截图"/>
+              <img className="max-h-24 max-w-[40%] object-contain" src={attachment} alt="待发送截图"/>
+              <span>发送给 {llmSettings?.provider==="deepseek"?"deepseek-flash":llmSettings?.reasoning_model}，按 API 计费</span>
               <button type="button" onClick={()=>setAttachment("")}>移除</button>
             </div>}
             {follow && <div className="flex items-center gap-2 rounded-lg bg-clay-50 p-2 text-xs">
@@ -1705,7 +1710,7 @@ export function Workspace({ subject, offlineMode, llmSettings, initialJump, onJu
             <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-line-soft pt-2">
               <div className="flex flex-wrap items-center gap-1.5">
                 {canOnlineChat && !useCodex && llmSettings?.accepts_image && <label className="cursor-pointer text-xs">
-                  截图<input className="hidden" type="file" accept="image/png"
+                  截图<input className="hidden" type="file" accept="image/png,image/jpeg"
                     onChange={e=>{const file=e.target.files?.[0]; if(file) attach(file); e.target.value="";}} />
                 </label>}
                 {sending && <button type="button" className="text-xs text-cinnabar-600" onClick={()=>tutor.controller.current?.abort()}>停止</button>}

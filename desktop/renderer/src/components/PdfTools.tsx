@@ -62,7 +62,7 @@ export function usePdfTools(material: MaterialItem | null, reader?: string) {
     } catch { setError("批注删除失败"); }
   }
   return {mode,setMode,rotation,setRotation,rendered,setRendered,draft,setDraft,marks,save,remove,
-    error,needle,setNeedle,canWrite: !!reader && !!revision};
+    error,setError,needle,setNeedle,canWrite: !!reader && !!revision};
 }
 type Tools = ReturnType<typeof usePdfTools>;
 
@@ -164,7 +164,7 @@ export function PageOverlay({tools, canEdit}: {tools: Tools; canEdit: boolean}) 
   </div>;
 }
 
-export function PdfTools({doc,tools,go,offline,excerpt,collect}: {collect?:(marks:Annotation[])=>void;excerpt?:(quote:string,page:number)=>void;doc: PDFDocumentProxy; tools: Tools; go:(page:number)=>void;offline:boolean}) {
+export function PdfTools({doc,tools,go,offline,excerpt,collect,crop}: {crop?:()=>boolean;collect?:(marks:Annotation[])=>void;excerpt?:(quote:string,page:number)=>void;doc: PDFDocumentProxy; tools: Tools; go:(page:number)=>void;offline:boolean}) {
   const [more,setMore] = useState(false);
   const [panel, setPanel] = useState("");
   const [text,setText] = useState("");
@@ -244,6 +244,10 @@ export function PdfTools({doc,tools,go,offline,excerpt,collect}: {collect?:(mark
         <option value="amber">琥珀黄</option><option value="mint">薄荷绿</option>
         <option value="rose">玫瑰红</option><option value="sky">天蓝</option>
       </select>
+      {crop && !draft.id && !draft.quote && <button type="button" onClick={()=>{
+        if(crop())tools.setDraft(null);
+        else tools.setError("请回到框选页并重新框选");
+      }}>截图提问</button>}
       {excerpt && <button type="button" onClick={()=>{excerpt(draft.quote,draft.page);tools.setDraft(null);}}>摘到笔记</button>}
       <button disabled={saving} className="text-clay-700">{draft.id?"保存修改":"保存高亮"}</button>
       <button type="button" onClick={() => tools.setDraft(null)}>取消</button>

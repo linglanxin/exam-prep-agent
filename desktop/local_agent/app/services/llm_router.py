@@ -125,6 +125,8 @@ class LLMRouter:
 
     @staticmethod
     def accepts_image(cfg):
+        if cfg.provider == "deepseek":
+            return cfg.base_url.rstrip("/") in ("https://api.deepseek.com", "https://api.deepseek.com/v1")
         return (cfg.provider == "openai" and cfg.base_url.rstrip("/") == PROVIDER_DEFAULTS["openai"]["base_url"]
                 and cfg.reasoning_model in {"gpt-4.1", "gpt-4o"})
 
