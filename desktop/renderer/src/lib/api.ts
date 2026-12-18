@@ -334,6 +334,10 @@ export const api = {
     localRequest<{version:number}>(`/local/subjects/${sid}/conversations`,{
       method:"PUT",body:JSON.stringify({reader,source,version,sessions})
     }),
+  scanPage:(id:string,revision_id:string,page:number)=>localRequest<{text:string;added:number}>(
+    `/local/materials/${id}/local-ocr`,{method:"POST",body:JSON.stringify({revision_id,page})}),
+  suggestions:(id:string)=>localRequest<{category:MaterialCategory;tags:string[];related:{material_id:string;common:string[]}[]}>(
+    `/local/materials/${id}/suggestions`),
   relations:(reader:string)=>localRequest<{edges:{source:string;target:string;manual:number}[]}>(`/local/library/relations?reader=${encodeURIComponent(reader)}`),
   relate:(reader:string,source:string,target:string,remove=false)=>localRequest("/local/library/relations",{
     method:"PUT",body:JSON.stringify({reader,source,target,remove})}),

@@ -78,3 +78,25 @@ def test_cross_subject_shelves(tmp_path):
         for reader, expected in [("a",["考前"]),("b",[])]:
             items=client.get("/local/library/overview",headers=headers,params=dict(reader=reader)).json()["items"]
             assert len(items)==2 and all(m["shelves"]==expected and not m["tags"] for m in items)
+
+
+def test_recognize_and_relate_without_provider(tmp_path,monkeypatch):
+    from app.services import local_ocr
+    client, _, headers = _create_test_client(tmp_path)
+    with client:
+        sid = client.app.state.store.create_subject("操作系统")["subject_id"]
+        pdf = io.BytesIO()
+        writer = PdfWriter()
+        writer.add_blank_page(width=300,height=300)
+        writer.write(pdf)
+        mid=upload(client,headers,sid,"复习资料.pdf",pdf.getvalue(),local_only="true")["material_ids"][0]
+        other=upload(client,headers,sid,"银行家算法.md",b"demo",local_only="true")["material_ids"][0]
+        rev=client.app.state.store.get_material(mid)["revision_id"]
+        monkeypatch.setattr(local_ocr,"scan_page",lambda *_:"银行家算法避免死锁")
+        path=f"/local/materials/{mid}"
+        for count in (1,0):
+            assert client.post(path+"/local-ocr",headers=headers,json=dict(page=1,revision_id=rev)).json()["added"]==count
+        assert client.post(path+"/local-ocr",headers=headers,json=dict(page=2,revision_id=rev)).status_code==400
+        result=client.get(path+"/suggestions",headers=headers).json()
+        assert "算法" in result["tags"] and other in [i["material_id"] for i in result["related"]]
+        assert client.app.state.store.search_chunks_hybrid(sid,"什么是银行家算法？",None)

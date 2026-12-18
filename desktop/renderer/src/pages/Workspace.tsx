@@ -1464,8 +1464,8 @@ export function Workspace({ subject, offlineMode, llmSettings, initialJump, onJu
           {(["AI","笔记","关联"] as const).map(name=><button key={name} className="reader-action"
             aria-pressed={notes.panel===name} onClick={()=>notes.setPanel(name)}>{name==="AI"?"AI 助教":name}</button>)}
         </nav>
-        {notes.panel==="关联" && readerId && activeMaterial && <Relations key={activeMaterial.material_id}
-          reader={readerId} active={activeMaterial} open={(sub,hit)=>{
+        {notes.panel==="关联" && readerId && activeMaterial && <Relations key={[activeMaterial.material_id, activeMaterial.revision_id].join("-")}
+          reader={readerId} active={activeMaterial} page={previewPage} refresh={refreshMaterials} open={(sub,hit)=>{
             if(sub.subject_id!==subject.subject_id){onRelated?.(sub,hit);return;}
             const m=materials.find(m=>m.material_id===hit.material_id);if(m)openAt(m);
           }}/>}

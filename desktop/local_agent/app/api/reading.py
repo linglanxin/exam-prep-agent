@@ -264,3 +264,64 @@ def relations(reader: Reader, request: Request):
             JOIN active_materials m ON m.material_id=n.material_id AND m.revision_id=n.revision_id
         ) JOIN active_materials a ON a.material_id=source JOIN active_materials b ON b.material_id=target""",(reader,))
         return {"edges":[dict(row) for row in rows]}
+
+
+class ScanPage(BaseModel, extra="forbid"):
+    revision_id: str
+    page: int = Field(ge=1)
+
+
+@router.post("/materials/{material_id}/local-ocr")
+def index_scan(material_id: str, data: ScanPage, request: Request):
+    from app.services.local_ocr import scan_page
+    from app.services.parser_classifier import chunk_pages
+    store = request.app.state.store
+    m = store.get_material(material_id)
+    if (not m or m["revision_id"]!=data.revision_id or data.page>m["page_count"]
+            or not (m["preview_rel_path"] or "").endswith(".pdf")):
+        raise AppError(400,"INVALID_REQUEST","请重新打开有效的 PDF 页面")
+    try:
+        text = scan_page(store.resolve_safe_rel_path(m["preview_rel_path"]),data.page)
+    except Exception:
+        text = ""
+    if not text:
+        raise AppError(400,"INVALID_REQUEST","未识别到文字，请检查页面和 Windows OCR 语言包")
+    chunks = chunk_pages([{"preview_page_no":data.page,"text":text}])
+    with store._lock:
+        current=store.get_material(material_id)
+        if not current or current["revision_id"]!=data.revision_id:
+            raise AppError(400,"INVALID_REQUEST","资料版本已更新")
+        existing={r[0] for r in store._conn.execute(
+            "SELECT content FROM knowledge_chunks WHERE material_id=? AND preview_page_no=?", (material_id,data.page))}
+        extra=[c for c in chunks if c["content"] not in existing]
+        if extra:
+            store.insert_chunks(subject_id=m["subject_id"],material_id=material_id,chapter_id=current["chapter_id"],
+                                chunks=extra,embeddings=None)
+    return {"text":text,"added":len(extra)}
+
+
+@router.get("/materials/{material_id}/suggestions")
+def suggestions(material_id: str, request: Request):
+    from app.core.material_organization import local_category
+    from app.db.lexical import concepts
+    store = request.app.state.store
+    m = store.get_material(material_id)
+    if not m:
+        raise AppError(404,"NOT_FOUND","资料不存在")
+    with store._lock:
+        sample=" ".join(x[0] for x in store._conn.execute(
+            "SELECT content FROM knowledge_chunks WHERE material_id=? ORDER BY rowid LIMIT 3",(material_id,)))
+        terms=concepts((m["display_name"] or m["filename"]).rsplit(".",1)[0])
+        candidates=store._conn.execute("""SELECT material_id,filename,display_name,tags_json FROM active_materials
+                                          WHERE material_id<>? ORDER BY material_id""",(material_id,)).fetchall()
+    import jieba.analyse
+    tags=list(dict.fromkeys(terms+jieba.analyse.extract_tags(sample[:2000],topK=6)))
+    tags=[t for t in tags if 2<=len(t)<=24 and not t.isdecimal()][:8]
+    links=[]
+    for mid,filename,title,labels in candidates:
+        corpus=" ".join([filename,title or "",*json.loads(labels)]).casefold()
+        common=[t for t in tags if t.casefold() in corpus]
+        if common:
+            links.append({"material_id":mid,"common":common})
+    links.sort(key=lambda row:-len(row["common"]))
+    return {"category":local_category(m["filename"],sample),"tags":tags,"related":links[:8]}

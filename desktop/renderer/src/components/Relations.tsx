@@ -1,9 +1,15 @@
 import {useEffect,useRef,useState} from "react";
 import {api} from "@/lib/api";
 import type {LibraryHit,MaterialItem,ShelfItem,SubjectItem} from "@/lib/types";
+import {isMarkdown} from "@/lib/materialFiles";
+import {ORDERED_CATEGORIES} from "./MaterialContextMenu";
 import {studyDialog} from "./studyDialog";
 
-export function Relations({reader,active,open}:{reader:string;active:MaterialItem;open:(s:SubjectItem,h:LibraryHit)=>void}){
+export function Relations({reader,active,open,page,refresh}:{page:number;refresh:()=>Promise<void>;reader:string;active:MaterialItem;open:(s:SubjectItem,h:LibraryHit)=>void}){
+  const [ideas,suggest]=useState<Awaited<ReturnType<typeof api.suggestions>>>();
+  const [busy,setBusy]=useState(false);
+  const [scan,setScan]=useState<{page:number;text:string}>();
+  const [undo,setUndo]=useState<{label:string;run:()=>Promise<unknown>}>();
   const [expanded,show]=useState(false);
   const [query,filter]=useState("");
   const [rows,setRows]=useState<ShelfItem[]>([]);
@@ -16,7 +22,7 @@ export function Relations({reader,active,open}:{reader:string;active:MaterialIte
   const navigate=useRef(open);
   navigate.current=open;
   useEffect(()=>{
-    if(!expanded)return;
+    if(!expanded&&!ideas)return;
     let live=true;
     Promise.all([api.overview(reader),api.relations(reader),api.listSubjects()]).then(([all,links,list])=>{
       if(live){
@@ -24,7 +30,7 @@ export function Relations({reader,active,open}:{reader:string;active:MaterialIte
       }
     }).catch(()=>{if(live)setError("读取关联失败");});
     return ()=>{live=false;};
-  },[reader,expanded,epoch]);
+  },[reader,expanded,epoch,ideas]);
   function jump(id:string){
     const m=rows.find(row=>row.material_id===id);
     const s=courses.find(c=>c.subject_id===m?.subject_id);
@@ -66,13 +72,51 @@ export function Relations({reader,active,open}:{reader:string;active:MaterialIte
     try{await api.relate(reader,root,m.material_id,remove);reload(n=>n+1);filter("");}
     catch{setError("关联变更失败，请重新打开资料");}
   }
+  async function change(work:()=>Promise<unknown>,revert?:()=>Promise<unknown>,label="") {
+    setBusy(true);setError("");
+    try{
+      await work();
+      if(revert)setUndo({label,run:revert});
+      await refresh();reload(n=>n+1);
+    }catch(e){setError(e instanceof Error?e.message:"操作失败");}
+    finally{setBusy(false);}
+  }
   const links=edges.filter(e=>e.manual && [e.source,e.target].includes(root)).map(e=>e.source===root?e.target:e.source);
   return <section className="study-actions max-h-[55%] shrink-0 space-y-2 overflow-auto border-b border-line p-3 text-xs">
+    <div className="flex flex-wrap gap-1">
+      <button disabled={busy} onClick={()=>ideas?suggest(undefined):void change(async()=>suggest(await api.suggestions(root)))}>
+        {ideas?"收起整理建议":"本地整理建议"}
+      </button>
+      {!isMarkdown(active.filename)&&active.revision_id&&<button disabled={busy} onClick={()=>void change(async()=>{
+        const result=await api.scanPage(root,active.revision_id!,page);
+        setScan({page,text:result.text});
+      })}>识别本页文字</button>}
+      {busy&&<span>本机处理中…</span>}
+    </div>
+    {error&&<p role="alert">{error}</p>}
+    {scan&&<details open><summary>第 {scan.page} 页 OCR · 已加入本地检索</summary>
+      <p className="max-h-32 overflow-auto whitespace-pre-wrap">{scan.text}</p>
+      <button onClick={()=>setScan(undefined)}>收起</button></details>}
+    {undo&&<button disabled={busy} onClick={()=>void change(async()=>{await undo.run();setUndo(undefined);})}>撤销{undo.label}</button>}
+    {ideas&&<fieldset disabled={busy} className="space-y-2 rounded-lg bg-raised p-2">
+      <p>根据文件名与正文推荐，点击采纳</p>
+      {ideas.category!==active.category&&<button onClick={()=>void change(()=>api.updateMaterial(root,{category:ideas.category}),
+        ()=>api.updateMaterial(root,{category:active.category}),"分类")}>
+        分类 · {ORDERED_CATEGORIES.find(c=>c.value===ideas.category)?.label}</button>}
+      <div className="flex flex-wrap gap-1">
+        {ideas.tags.filter(t=>!active.tags?.includes(t)).map(t=><button key={t} onClick={()=>void change(
+          ()=>api.organize(reader,[root],"tag",t),()=>api.organize(reader,[root],"tag",t,true),"标签 "+t)}>＋ {t}</button>)}
+      </div>
+      {ideas.related.filter(r=>!links.includes(r.material_id)).map(r=>{
+        const m=rows.find(x=>x.material_id===r.material_id);
+        return m&&<button className="block w-full truncate text-left text-clay-700" key={m.material_id}
+          onClick={()=>void toggle(m)}>关联 · {label(m)}（{r.common.join("、")}）</button>;
+      })}
+    </fieldset>}
     <button aria-expanded={expanded} onClick={()=>show(!expanded)}>{expanded?"收起图谱":"局部图谱与跨课程关联"}</button>
     {expanded&&<>
       <div ref={graph} className="h-44 rounded-lg border border-line bg-canvas" aria-label="两层关联图谱"/>
       <p className="text-ink-500">点击节点打开资料 · 最多 80 个节点</p>
-      {error&&<p role="alert">{error}</p>}
       {rows.filter(m=>links.includes(m.material_id)).map(m=><div key={m.material_id} className="flex gap-1">
         <button className="min-w-0 flex-1 truncate text-left" onClick={()=>jump(m.material_id)}>{label(m)}</button>
         <button onClick={()=>void toggle(m,true)}>移除</button>

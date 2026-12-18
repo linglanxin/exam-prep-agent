@@ -16,3 +16,10 @@ pywin32>=308; sys_platform == "win32"
 pytest>=8.3.3,<9.0.0
 pytest-asyncio>=0.24.0,<1.0.0
 jieba==0.42.1
+winrt-Windows.Media.Ocr==4!10.0.28000.3231; sys_platform == "win32"
+winrt-Windows.Globalization==4!10.0.28000.3231; sys_platform == "win32"
+winrt-Windows.Graphics.Imaging==4!10.0.28000.3231; sys_platform == "win32"
+winrt-Windows.Storage.Streams==4!10.0.28000.3231; sys_platform == "win32"
+winrt-Windows.Foundation==4!10.0.28000.3231; sys_platform == "win32"
+winrt-Windows.Foundation.Collections==4!10.0.28000.3231; sys_platform == "win32"
+winrt-Windows.Security.Cryptography==4!10.0.28000.3231; sys_platform == "win32"

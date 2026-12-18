@@ -78,6 +78,8 @@ def build() -> None:
         str(ROOT),
         "--collect-all",
         "sqlite_vec",
+        "--collect-all",
+        "winrt",
         "--collect-data",
         "jieba",
         "--add-data",

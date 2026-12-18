@@ -1,8 +1,8 @@
-import io
 from pathlib import Path
 from typing import Any
 
-import pypdfium2 as pdfium
+from PIL import Image
+from app.services.local_ocr import recognize, scan_page
 from docx import Document
 from pptx import Presentation
 from pypdf import PdfReader
@@ -15,23 +15,15 @@ from app.services.llm_router import LLMRouter
 def _extract_pdf_pages_text(pdf_path: Path, llm_router: LLMRouter | None) -> list[dict[str, Any]]:
     pages: list[dict[str, Any]] = []
     reader = PdfReader(str(pdf_path))
-    pdf_doc = None
-    try:
-        for page_no, page in enumerate(reader.pages, start=1):
-            txt = (page.extract_text() or "").strip()
-            if not txt and llm_router is not None:
-                if pdf_doc is None:
-                    pdf_doc = pdfium.PdfDocument(str(pdf_path))
-                if page_no - 1 < len(pdf_doc):
-                    bitmap = pdf_doc[page_no - 1].render(scale=1.5)
-                    pil_img = bitmap.to_pil()
-                    buf = io.BytesIO()
-                    pil_img.save(buf, format="PNG")
-                    txt = llm_router.ocr_image(buf.getvalue()).strip()
-            pages.append({"preview_page_no": page_no, "text": txt or f"[第{page_no}页]"})
-    finally:
-        if pdf_doc is not None:
-            pdf_doc.close()
+    for page_no, page in enumerate(reader.pages, start=1):
+        txt = (page.extract_text() or "").strip()
+        if not txt:
+            try:
+                txt = scan_page(pdf_path,page_no)
+            except Exception:
+                # A rasterization failure should not prevent reading the original.
+                txt = ""
+        pages.append({"preview_page_no": page_no, "text": txt or f"[第{page_no}页]"})
     return pages or [{"preview_page_no": 1, "text": pdf_path.stem}]
 
 
@@ -100,7 +92,8 @@ def extract_pages_text(
         return _extract_pdf_pages_text(source_path, llm_router)
 
     if ext in (".png", ".jpg", ".jpeg"):
-        ocr_text = llm_router.ocr_image(source_path.read_bytes()).strip() if llm_router else ""
+        with Image.open(source_path) as image:
+            ocr_text = recognize(image)
         return [{"preview_page_no": 1, "text": ocr_text or f"[图片资料] {source_path.name}"}]
 
     return [{"preview_page_no": 1, "text": source_path.stem}]

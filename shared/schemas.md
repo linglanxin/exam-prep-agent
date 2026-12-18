@@ -625,3 +625,6 @@ GET /local/subjects/{subject_id}/sources lists sources with material_id, revisio
 
 ### Local graph (schema v7)
 GET /local/library/relations?reader=... returns edges with source,target,manual (1 for explicit per-reader undirected relationships, 0 for existing local note references). PUT accepts reader,source,target,remove=false and returns saved. Only active library resources participate. No automatic expansion of tutor, MCP or note permissions.
+
+### Local study assistance
+POST /local/materials/{material_id}/local-ocr accepts revision_id and page. Reads the stored preview via Windows OCR and returns text and added (new local chunks). Does not modify the original or call a remote service. GET /local/materials/{material_id}/suggestions returns category, tags and related [{material_id, common}]. Suggestions use local heuristics and jieba TF-IDF. Applying suggestions uses existing write endpoints. These routes are not MCP tools.
