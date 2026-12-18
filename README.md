@@ -2,7 +2,7 @@
 
 把一门课的课件、笔记、真题和考试时间放在一起，从阅读原文开始复习。
 
-**本地优先 · 无模型 Key 也能用**　[下载 Windows x64 已发布版](https://github.com/linglanxin/exam-prep-agent/releases) · [v1.0.9 源码验证](docs/v1.0.9稳定性修复.md)
+**本地优先 · 无模型 Key 也能用**　[下载 Windows x64 已发布版](https://github.com/linglanxin/exam-prep-agent/releases) · [v2.0.0 发布说明与验证](docs/v2.0.0发布说明.md)
 
 ## 学生三步上手
 
@@ -21,7 +21,7 @@
 
 ### 从教务页导入考试
 
-点击 **考试倒计时 → 导入**，输入教务网址，在临时窗口自行登录并打开考试查询页。回到应用点击 **提取本页考试时间**。适配正方 jqGrid 和奥兰等常见表格，包括嵌套框架。只读取当前页，分页时请先调大每页条数。核对时间、座位和关联课程后再确认，默认仅勾选未开考项。同名同时间的记录自动跳过。
+点击 **考试倒计时 → 导入**，输入教务网址，在临时窗口自行登录并打开考试查询页。回到应用点击 **提取本页考试时间**。适配正方 jqGrid 和奥兰等常见表格，包括嵌套框架。未提取到记录时可以保留登录状态，回到教务页查询后重试。只读取当前页，分页时请先调大每页条数。核对时间、座位和关联课程后再确认，默认仅勾选未开考项。同名同时间的记录自动跳过。
 
 应用不保存教务账号、密码或登录 Cookie。HTTP 连接未加密，优先使用学校提供的 HTTPS 或 WebVPN。考试日程只存本机，不进入 AI 提示词。
 
@@ -54,4 +54,4 @@ npm --prefix renderer ci
 npm run dist:win
 ```
 
-输出为 `desktop/release/ExamPrepAgent-Setup-1.0.9-x64.exe`。客户端运行时优先读取 `CLOUD_HELPER_URL`，也可在打包前将服务地址写入 `desktop/electron/dist/cloud-config.local.json` 的 `cloudHelperUrl` 字段。默认连接 `http://127.0.0.1:18090`。请勿提交本地配置或密钥。
+输出为 `desktop/release/ExamPrepAgent-Setup-2.0.0-x64.exe`。客户端运行时优先读取 `CLOUD_HELPER_URL`，也可在打包前将服务地址写入 `desktop/electron/dist/cloud-config.local.json` 的 `cloudHelperUrl` 字段。默认连接 `http://127.0.0.1:18090`。请勿提交本地配置或密钥。
