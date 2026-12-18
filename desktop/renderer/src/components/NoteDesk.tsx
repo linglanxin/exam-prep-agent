@@ -87,7 +87,7 @@ export function useNotes(sid:string,scope:string,materials:MaterialItem[],offlin
       else {
         reset({importId:id,id:"",title:title+" 副本",body:body+"\n\n来源：[["+file.filename+"]]\n",pins:index?.links || []});
       }
-    } catch(e) { setNotice(message(e)); }
+    } catch(e) { if (epoch === generation.current) setNotice(message(e)); }
     finally { operation.current=null; setBusy(false); }
   }
   const source = files.find(m=>m.material_id===draft.id) || {};
@@ -107,8 +107,13 @@ export function useNotes(sid:string,scope:string,materials:MaterialItem[],offlin
         pins:latest === draft ? parsed.links : latest.pins};
       if (editing.current === draft) {reset(next);setNotice("已保存到本地");}
       else change(next);
-      await refresh();
-    } catch(e) {setBlocked(true);setNotice(message(e));}
+      try { await refresh(); }
+      catch {
+        if (epoch === generation.current) setNotice("笔记已保存，资料列表刷新失败");
+      }
+    } catch(e) {
+      if (epoch === generation.current) { setBlocked(true); setNotice(message(e)); }
+    }
     finally { operation.current=null; setBusy(false); }
   }
   useEffect(()=>{

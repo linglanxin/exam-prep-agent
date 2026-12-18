@@ -2,11 +2,17 @@ import {useEffect, useRef} from "react";
 
 export function useStudyDialog() {
   const pending = useRef(new Set<AbortController>());
-  useEffect(() => () => {
-    for (const controller of pending.current) controller.abort();
-    pending.current.clear();
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      for (const controller of pending.current) controller.abort();
+      pending.current.clear();
+    };
   }, []);
   return async (title:string, message:string, action:string, initial?:string) => {
+    if (!mounted.current) return null;
     const controller = new AbortController();
     pending.current.add(controller);
     try { return await showDialog(controller.signal,title,message,action,initial); }
@@ -16,6 +22,7 @@ export function useStudyDialog() {
 
 // Chromium handles modal focus trapping, Escape, and return to the trigger.
 function showDialog(signal:AbortSignal, title:string, message:string, action:string, initial?:string) {
+  if (signal.aborted) return Promise.resolve(null);
   return new Promise<string|null>(resolve=>{
     const dialog=document.createElement("dialog");
     dialog.className="study-dialog";
@@ -58,6 +65,7 @@ function showDialog(signal:AbortSignal, title:string, message:string, action:str
     function dispose() {
       signal.removeEventListener("abort",abort);
       dialog.onclose=null;
+      if (dialog.open) dialog.close();
       dialog.remove();
     }
     function abort() { dispose(); resolve(null); }

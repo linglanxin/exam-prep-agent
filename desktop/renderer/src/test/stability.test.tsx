@@ -1,3 +1,5 @@
+import {StrictMode} from "react";
+import {useStudyDialog} from "@/components/studyDialog";
 import {act, render, renderHook} from "@testing-library/react";
 import {beforeEach, afterEach, expect, it, vi} from "vitest";
 import {useNotes} from "@/components/NoteDesk";
@@ -106,4 +108,32 @@ it("blocks external Markdown images in chat and documents",()=>{
     expect(view.container.textContent).toContain("[图片 · test]");
     view.unmount();
   }
+});
+
+it("rejects late dialog requests after StrictMode unmount", async()=>{
+  const view=renderHook(useStudyDialog,{wrapper:StrictMode});
+  const ask=view.result.current;
+  const show=HTMLDialogElement.prototype.showModal;
+  HTMLDialogElement.prototype.showModal=vi.fn();
+  try {
+    const pending=ask("title","description","confirm");
+    expect(document.querySelector("dialog")).not.toBeNull();
+    view.unmount();
+    expect(await pending).toBeNull();
+    expect(await ask("late","description","confirm")).toBeNull();
+    expect(document.querySelector("dialog")).toBeNull();
+  } finally {HTMLDialogElement.prototype.showModal=show;}
+});
+
+it("keeps autosave enabled after refresh fails",async()=>{
+  const view=renderHook(()=>useNotes("course","scope",materials,false,vi.fn(),async()=>{throw Error();}));
+  const n=view.result;
+  await act(async()=>n.current.select("A"));
+  for (const body of ["first","next"]) {
+    act(()=>n.current.change({...n.current.draft,body}));
+    await tick();
+    expect(n.current.blocked).toBe(false);
+    expect(n.current.notice).toContain("刷新失败");
+  }
+  expect(save).toHaveBeenCalledTimes(2);
 });
