@@ -1,10 +1,12 @@
 import { ArrowUpRight, Search, BookMarked, Camera, FileText, Hash, ListChecks, PenLine, Plus, QrCode, Upload, X } from "lucide-react";
 import { FormEvent, useEffect, useRef, useState } from "react";
 import { ApiClientError, api } from "@/lib/api";
+import {Shelf} from "@/components/Shelf";
 import { LibrarySearch } from "@/components/LibrarySearch";
 import type { LibraryHit, SubjectItem } from "@/lib/types";
 
 interface SubjectsProps {
+  reader:string;
   offlineMode: boolean;
   onSelectSubject: (subject: SubjectItem, hit?: LibraryHit) => void;
 }
@@ -13,7 +15,8 @@ type CreateTab = "manual" | "isbn" | "scan" | "toc_photo";
 
 const COVER_COLORS = ["bg-clay-700", "bg-[#96522F]", "bg-[#455977]", "bg-[#626C3F]", "bg-[#76455C]"];
 
-export function Subjects({ offlineMode, onSelectSubject }: SubjectsProps) {
+export function Subjects({ reader, offlineMode, onSelectSubject }: SubjectsProps) {
+  const [browsing,setBrowsing]=useState(false);
   const [subjects, setSubjects] = useState<SubjectItem[]>([]);
   const [term, setTerm] = useState("");
   const [editing, setEditing] = useState<string | null>(null);
@@ -161,7 +164,7 @@ export function Subjects({ offlineMode, onSelectSubject }: SubjectsProps) {
     <div className="mx-auto max-w-[1164px] px-8 py-10">
       <div className="mb-6 flex items-end justify-between gap-4">
         <div>
-          <h1 className="font-serif text-[26px] font-semibold leading-tight text-ink-900">学科广场</h1>
+          <h1 className="font-serif text-[26px] font-semibold leading-tight text-ink-900">我的资料库</h1>
           <p className="mt-1 text-sm text-ink-500">{subjects.length ? `共 ${subjects.length} 门课程，${subjects.reduce((n, sub) => n + (sub.material_count ?? 0), 0)} 份资料` : "从一门课程开始，整理本学期的复习资料。"}</p>
         </div>
         {!!subjects.length && <select aria-label="筛选学期" value={term} onChange={e => setTerm(e.target.value)}
@@ -192,6 +195,7 @@ export function Subjects({ offlineMode, onSelectSubject }: SubjectsProps) {
 
       {!showModal && notice && <p role="status" className="mb-3 text-sm text-ink-600">{notice}</p>}
       {subjects.length > 0 && <LibrarySearch subjects={subjects} onOpen={onSelectSubject} />}
+      {!!subjects.length && <Shelf browsing={setBrowsing} reader={reader} subjects={subjects} open={onSelectSubject} refresh={loadSubjects}/>}
       {subjects.length === 0 ? (
         <div className="grid overflow-hidden rounded-xl border border-line bg-paper md:grid-cols-2">
           <div className="login-scene min-h-64 !bg-left" aria-hidden="true" />
@@ -204,7 +208,7 @@ export function Subjects({ offlineMode, onSelectSubject }: SubjectsProps) {
           </div>
         </div>
       ) : (
-        <div className="grid grid-cols-12 gap-4">
+        <div className={browsing?"hidden":"grid grid-cols-12 gap-4"}>
           {filtered.map((sub) => {
             const cover = COVER_COLORS[Array.from(sub.name).reduce((n, c) => n + c.charCodeAt(0), 0) % COVER_COLORS.length];
             return (

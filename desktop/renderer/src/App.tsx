@@ -129,7 +129,7 @@ export function App() {
               }`}
             >
               <LayoutGrid className="h-[15px] w-[15px]" />
-              学科广场
+              资料库
               {page === "subjects" && (
                 <span className="absolute inset-x-3 bottom-0 h-[2px] rounded-full bg-clay-500" />
               )}
@@ -260,7 +260,7 @@ export function App() {
 
       <main className="min-h-0 flex-1 overflow-auto">
         {page === "subjects" && (
-          <Subjects
+          <Subjects reader={session.user.user_id}
             offlineMode={offlineMode}
             onSelectSubject={(sub, hit) => {
               setJump(hit);

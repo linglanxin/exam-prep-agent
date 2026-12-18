@@ -616,3 +616,6 @@ POST /local/external/read requires X-Local-Token. Electron supplies subject_id, 
 
 ### Annotation editing
 POST annotation accepts optional color (amber by default, mint, rose, sky). PATCH /local/materials/{material_id}/annotations/{annotation_id} accepts reader, revision_id and optional note/color. Returns the updated annotation. Quote, geometry and page are immutable. Existing uncolored marks render amber.
+
+### Library overview (schema v6)
+GET /local/library/overview?reader=... returns items with subject_id, material_id, revision_id, filename, display_name, category, chapter_id, folder, page_count, tags, favorite/trashed (0 or 1), preview_page_no, updated, marks (count), shelves. Includes hidden trash for recovery. PATCH /local/library/organize accepts reader, material_ids (1..500), action (shelf/tag/favorite/restore), optional value and remove. Returns updated count. Atomic across courses. Shelves, reading position and marks are reader-specific. Tags, favorites and trash follow the shared local library.

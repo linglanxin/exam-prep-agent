@@ -173,3 +173,61 @@ def save_conversations(subject_id: str, data: Conversations, request: Request):
         if not result.rowcount:
             raise AppError(409, "INVALID_REQUEST", "会话已在其他窗口修改，请重新打开课程")
     return {"version": data.version + 1}
+
+
+@router.get("/library/overview")
+def overview(reader: Reader, request: Request):
+    store = request.app.state.store
+    with store._lock:
+        rows = store._conn.execute("""SELECT m.subject_id,m.material_id,m.revision_id,m.filename,
+            m.display_name,m.category,m.chapter_id,m.folder,m.tags_json,m.favorite,m.trashed,m.page_count,
+            coalesce(r.page,1) AS preview_page_no,coalesce(r.updated,0) AS updated,
+            (SELECT count(*) FROM annotations WHERE revision_id=m.revision_id AND reader=?) AS marks,
+            (SELECT json_group_array(name) FROM shelves WHERE material_id=m.material_id AND reader=?) AS shelves
+            FROM library m LEFT JOIN reading_states r ON r.revision_id=m.revision_id AND r.reader=?
+            ORDER BY updated DESC,m.created_at DESC,m.material_id""", (reader, reader, reader))
+        items = []
+        for row in rows:
+            item = dict(row)
+            item["tags"] = json.loads(item.pop("tags_json"))
+            item["shelves"] = json.loads(item["shelves"])
+            items.append(item)
+        return {"items": items}
+
+
+class Organize(BaseModel, extra="forbid"):
+    reader: Reader
+    material_ids: list[str] = Field(min_length=1, max_length=500)
+    action: Literal["shelf", "tag", "favorite", "restore"]
+    value: str = Field("", max_length=60)
+    remove: bool = False
+
+
+@router.patch("/library/organize")
+def organize(data: Organize, request: Request):
+    store = request.app.state.store
+    value = data.value.strip()
+    if data.action in ("shelf","tag") and not value:
+        raise AppError(400,"INVALID_REQUEST","请输入名称")
+    ids = set(data.material_ids)
+    with store._lock, store._conn as db:
+        for mid in ids:
+            row = db.execute("SELECT tags_json,trashed FROM library_items WHERE material_id=?", (mid,)).fetchone()
+            if not row or bool(row[1]) != (data.action=="restore"):
+                raise AppError(404,"NOT_FOUND","资料状态发生变化，请刷新后重试")
+            if data.action=="shelf":
+                sql = ("DELETE FROM shelves WHERE reader=? AND material_id=? AND name=?" if data.remove
+                       else "INSERT OR IGNORE INTO shelves VALUES (?,?,?)")
+                db.execute(sql,(data.reader,mid,value))
+            elif data.action=="tag":
+                tags = [t for t in json.loads(row[0]) if t!=value]
+                if not data.remove:
+                    tags.append(value)
+                if len(tags)>50:
+                    raise AppError(400,"INVALID_REQUEST","单份资料最多 50 个标签")
+                db.execute("UPDATE library_items SET tags_json=? WHERE material_id=?", (json.dumps(tags),mid))
+            elif data.action=="favorite":
+                db.execute("UPDATE library_items SET favorite=? WHERE material_id=?", (int(not data.remove),mid))
+            else:
+                db.execute("UPDATE library_items SET trashed=0 WHERE material_id=?", (mid,))
+    return {"updated":len(ids)}

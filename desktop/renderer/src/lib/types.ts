@@ -258,3 +258,7 @@ declare global {
     };
   }
 }
+
+export type ShelfItem=Pick<MaterialItem,"subject_id"|"material_id"|"filename"|"category"|"chapter_id"|"display_name"|"folder"|"page_count"|"revision_id"> & {
+  marks:number; updated:number; favorite:number; trashed:number; preview_page_no:number; shelves:string[]; tags:string[];
+};

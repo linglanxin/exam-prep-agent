@@ -44,7 +44,13 @@ def _conversations(db: sqlite3.Connection) -> None:
         ciphertext TEXT NOT NULL, PRIMARY KEY(subject_id,reader,source))""")
 
 
-STEPS = (_initial, install, _reading, _notes, _conversations)
+def _shelves(db: sqlite3.Connection) -> None:
+    db.execute("""CREATE TABLE shelves(
+        reader TEXT NOT NULL, material_id TEXT REFERENCES materials(material_id) ON DELETE CASCADE,
+        name TEXT NOT NULL, PRIMARY KEY(reader, material_id, name))""")
+
+
+STEPS = (_initial, install, _reading, _notes, _conversations, _shelves)
 
 
 def prepare(root: Path, db: sqlite3.Connection) -> tuple[int, str | None]:

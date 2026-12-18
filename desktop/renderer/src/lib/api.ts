@@ -334,6 +334,9 @@ export const api = {
     localRequest<{version:number}>(`/local/subjects/${sid}/conversations`,{
       method:"PUT",body:JSON.stringify({reader,source,version,sessions})
     }),
+  overview:(reader:string)=>localRequest<{items:import("./types").ShelfItem[]}>(`/local/library/overview?reader=${encodeURIComponent(reader)}`),
+  organize:(reader:string,material_ids:string[],action:"shelf"|"tag"|"favorite"|"restore",value="",remove=false)=>
+    localRequest<{updated:number}>("/local/library/organize",{method:"PATCH",body:JSON.stringify({reader,material_ids,action,value,remove})}),
   searchLibrary: (query: string, subjectId?: string, offset = 0, pages = false) => {
     const params = new URLSearchParams({ q: query, offset: String(offset), pages: String(pages) });
     if (subjectId) params.set("subject_id", subjectId);

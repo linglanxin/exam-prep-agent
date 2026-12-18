@@ -55,3 +55,19 @@ def test_offline_import_skips_remote_work(tmp_path, monkeypatch):
         assert not calls
         assert client.post(f"/local/subjects/{sid}/materials", headers=headers, data={"local_only":"true"},
                            files={"file": ("archive.zip", b"no")}).status_code == 400
+
+
+def test_cross_subject_shelves(tmp_path):
+    client, _, headers = _create_test_client(tmp_path)
+    with client:
+        ids = []
+        for name in ("数学","物理"):
+            sid=client.app.state.store.create_subject(name)["subject_id"]
+            ids.extend(upload(client,headers,sid,"test.md",b"note",local_only="true")["material_ids"])
+        url="/local/library/organize"
+        data=dict(reader="a",material_ids=ids,action="shelf",value="考前")
+        assert client.patch(url,headers=headers,json=data).json()["updated"]==2
+        assert client.patch(url,headers=headers,json=dict(data,action="tag",material_ids=ids+["missing"])).status_code==404
+        for reader, expected in [("a",["考前"]),("b",[])]:
+            items=client.get("/local/library/overview",headers=headers,params=dict(reader=reader)).json()["items"]
+            assert len(items)==2 and all(m["shelves"]==expected and not m["tags"] for m in items)
