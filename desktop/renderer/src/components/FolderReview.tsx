@@ -1,9 +1,10 @@
 import {useState} from "react";
 import {api} from "@/lib/api";
 import {diffFolder,type Scan,type ImportFile} from "@/lib/materialFiles";
-import {studyDialog} from "./studyDialog";
+import {useStudyDialog} from "./studyDialog";
 
 export function FolderReview({subject,offline,busy,commit}:{subject:string;offline:boolean;busy:boolean;commit:(entries:ImportFile[])=>void}) {
+  const studyDialog = useStudyDialog();
   const [review,setReview]=useState<ReturnType<typeof diffFolder>>();
   const [checked,setChecked]=useState<number[]>([]);
   const [scanning,setScanning]=useState(false);

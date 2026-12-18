@@ -65,6 +65,10 @@ def _format_sources_context(sources: list[dict[str, Any]]) -> str:
     return "\n".join(lines)
 
 
+def public_sources(sources: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [{k: v for k, v in item.items() if k != "_evidence"} for item in sources]
+
+
 class TutorAgent:
     """Course-grounded tutor supporting concept Q&A, 3-tier problem solving, and Mode B prompt packing."""
 
@@ -155,10 +159,6 @@ class TutorAgent:
         except Exception:
             return [], "failed"
 
-    @staticmethod
-    def _public(sources):
-        return [{k:v for k,v in item.items() if k != "_evidence"} for item in sources]
-
     def chat(
         self,
         subject_id: str,
@@ -202,7 +202,7 @@ class TutorAgent:
         sources, score, prompt, retrieval = self._context(subject_id, query, chapter_id, context)
         handler = self._handle_concept if mode == "concept" else self._handle_solve_problem
         result = handler(subject, prompt, sources, score, images, query, context.get("allow_web", False))
-        result["sources"] = self._public(result["sources"])
+        result["sources"] = public_sources(result["sources"])
         result["retrieval"] = retrieval
         return result
 
@@ -359,7 +359,7 @@ class TutorAgent:
                   "引用仅使用给定的 [S1] 等编号，不得编造文件名和页码。"
                   + instruction + "\n" + _format_sources_context(sources) + "\n" + question)
         return {"prompt": prompt, "answer_md": "", "badge": "model_derived" if derived else "local_slides",
-                "top_score": score, "warning_banner": None, "sources": self._public(sources),
+                "top_score": score, "warning_banner": None, "sources": public_sources(sources),
                 "web_sources": [], "retrieval": retrieval}
 
     def build_prompt_pack(
@@ -399,5 +399,5 @@ class TutorAgent:
         return {
             "prompt_text": "\n\n".join(prompt_sections),
             "retrieval": retrieval,
-            "sources": self._public(sources),
+            "sources": public_sources(sources),
         }

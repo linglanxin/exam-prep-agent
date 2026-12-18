@@ -314,8 +314,13 @@ def suggestions(material_id: str, request: Request):
         terms=concepts((m["display_name"] or m["filename"]).rsplit(".",1)[0])
         candidates=store._conn.execute("""SELECT material_id,filename,display_name,tags_json FROM active_materials
                                           WHERE material_id<>? ORDER BY material_id""",(material_id,)).fetchall()
-    import jieba.analyse
-    tags=list(dict.fromkeys(terms+jieba.analyse.extract_tags(sample[:2000],topK=6)))
+    try:
+        import jieba.analyse
+    except ImportError:
+        keywords = []
+    else:
+        keywords = jieba.analyse.extract_tags(sample[:2000],topK=6)
+    tags=list(dict.fromkeys(terms+keywords))
     tags=[t for t in tags if 2<=len(t)<=24 and not t.isdecimal()][:8]
     links=[]
     for mid,filename,title,labels in candidates:

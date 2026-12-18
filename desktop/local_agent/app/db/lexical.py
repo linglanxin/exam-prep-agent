@@ -7,7 +7,11 @@ _FILLER = set("什么 为什么 哪些 哪个 怎样 如何 请问 请 解释 �
 def concepts(query: str) -> list[str]:
     if not re.search(r"[\u4e00-\u9fff]", query) or len(query) > 256:
         return []
-    import jieba
+    try:
+        import jieba
+    except ImportError:
+        # Retain literal/FTS search without inventing token matches.
+        return []
     terms = list(dict.fromkeys(
         t for t in jieba.cut(query.casefold()) if t not in _FILLER and re.search(r"\w", t)
     ))

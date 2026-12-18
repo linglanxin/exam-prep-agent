@@ -287,6 +287,23 @@ def test_gate3_mode_b_prompt_pack_without_api_key(tmp_path: Path) -> None:
         assert body["sources"][0]["preview_page_no"] == 14
 
 
+def test_quiz_explain_and_submit_hide_evidence(tmp_path):
+    app = create_app(settings=Settings(data_dir=tmp_path, local_api_token=LOCAL_TOKEN),
+                     embed_fn=_topic_embed, allow_com=False,
+                     llm_reasoning_fn=lambda *_: '{"reference_answer_md":"排序","feedback_md":"排序"}')
+    headers = {"X-Local-Token": LOCAL_TOKEN, "Origin": "http://localhost:5173"}
+    with TestClient(app) as client:
+        sid, _ = _setup_subject_with_slides(client, headers, tmp_path)
+        app.state.store.insert_exam_question(
+            question_id="q_private", subject_id=sid, material_id=None, chapter_id=None,
+            question_type="choice", stem_md="快速排序", figure_rel_paths=[], reference_answer_md=None)
+        for action, payload in [("explain", {}), ("submit", {"user_answer": "B"})]:
+            res = client.post("/local/questions/q_private/" + action, headers=headers, json=payload)
+            assert res.is_success, res.text
+            sources = res.json()["sources"]
+            assert sources and all("snippet" in s and "_evidence" not in s for s in sources)
+
+
 def test_gate3_quiz_anti_spoiler_and_offline_cached_loop(tmp_path: Path) -> None:
     data_dir = tmp_path / "data"
     samples = generate_samples(tmp_path / "samples")

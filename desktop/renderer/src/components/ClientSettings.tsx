@@ -1,4 +1,4 @@
-import {studyDialog} from "@/components/studyDialog";
+import {useStudyDialog} from "@/components/studyDialog";
 import {useState} from "react";
 
 const routes:Record<string,string>={
@@ -12,6 +12,7 @@ const routes:Record<string,string>={
 const detection:Record<string,string>={command:"发现命令",desktop:"发现桌面端",stale:"安装记录路径失效",missing:"未发现入口"};
 interface Capabilities {version:string;loggedIn:boolean;verified:boolean}
 export function ClientSettings({offline}:{offline:boolean}) {
+  const studyDialog = useStudyDialog();
   const [status,setStatus]=useState<Capabilities>();
   const [inventory,setInventory]=useState<Record<string,string>>();
   const [busy,setBusy]=useState("");

@@ -1,4 +1,4 @@
-import {studyDialog} from "@/components/studyDialog";
+import {useStudyDialog} from "@/components/studyDialog";
 import {historyFor, TutorControls, useTutorControls, type ReadingScope, type Message} from "@/components/TutorControls";
 import {streamChat} from "@/lib/api";
 import {
@@ -205,6 +205,7 @@ function renderBadgeIcon(kind: "local" | "web_verified" | "web_search" | "model"
 }
 
 export function Workspace({ subject, offlineMode, llmSettings, initialJump, onJumpHandled, readerId, onRelated }: WorkspaceProps) {
+  const studyDialog = useStudyDialog();
   const localReadOnly = offlineMode && !readerId;
   const scope = "reading:" + JSON.stringify([readerId, subject.subject_id]);
   const [sideId, setSideId] = useState("");
@@ -767,22 +768,29 @@ export function Workspace({ subject, offlineMode, llmSettings, initialJump, onJu
     if((reading.selection?.length||0)>4000) { setErrorBanner("选区超过 4000 字，请缩短或切换到当前页。");return false; }
     return true;
   }
-  async function send(text:string,reading:ReadingScope|null,mode:typeof chatMode,image?:string) {
+  async function send(text:string,reading:ReadingScope|null,mode:typeof chatMode,image?:string,fromComposer=false) {
     if(!canOnlineChat || (!useCodex && !llmSettings) || !text || sending || tutor.controller.current || !checkScope(reading)) return;
     const controller=new AbortController();
-    tutor.controller.current=controller;
-    const id=crypto.randomUUID();
-    const request=buildRequest(text,reading,mode);
-    setFollow(undefined);
-    const terms=text;
-    const allow_web=!useCodex && llmSettings?.supports_web_search && !!await studyDialog("允许本轮联网核实？","本地证据不足时，将从本轮问题提取关键词发往中文维基百科。取消则禁用本轮联网检索。\n"+terms,"允许搜索");
-    setSending(true);setErrorBanner(null);setPartial("");setPackPreview(null);
-    packSequence.current++;
-    setMessages(prev=>[...prev,{id:"u"+id,role:"user",content:text,reading,mode,hadImage:!!image},
-      {id,role:"assistant",content:"",status:"pending"}]);
+    let id="";
     let progress="";
     const finish=(answer:Partial<Message>)=>setMessages(prev=>prev.map(m=>m.id===id?{...m,...answer}:m));
     try {
+      tutor.controller.current=controller;
+      id=crypto.randomUUID();
+      const request=buildRequest(text,reading,mode);
+      const terms=text;
+      const allow_web=!useCodex && llmSettings?.supports_web_search && !!await studyDialog("允许本轮联网核实？","本地证据不足时，将从本轮问题提取关键词发往中文维基百科。取消则禁用本轮联网检索。\n"+terms,"允许搜索");
+      if (controller.signal.aborted) return;
+      if (fromComposer) {
+        fileSequence.current++;
+        setAttachment("");
+        setQuery("");
+      }
+      setFollow(undefined);
+      setSending(true);setErrorBanner(null);setPartial("");setPackPreview(null);
+      packSequence.current++;
+      setMessages(prev=>[...prev,{id:"u"+id,role:"user",content:text,reading,mode,hadImage:!!image},
+        {id,role:"assistant",content:"",status:"pending"}]);
       let res:ChatResponse;
       if(useCodex) {
         const bridge=window.desktopBridge?.studyBridge;
@@ -803,7 +811,7 @@ export function Workspace({ subject, offlineMode, llmSettings, initialJump, onJu
         webSources:res.web_sources,retrieval:res.retrieval});
     } catch(err) {
       const stopped=controller.signal.aborted;
-      finish({status:stopped?"stopped":"failed",content:progress});
+      if (id) finish({status:stopped?"stopped":"failed",content:progress});
       if(!stopped) setErrorBanner(err instanceof Error?err.message.replace(/^.*?Error: /,""):"提问失败");
     } finally {
       if(tutor.controller.current===controller) {
@@ -814,9 +822,7 @@ export function Workspace({ subject, offlineMode, llmSettings, initialJump, onJu
   function handleSendChat(e:FormEvent) {
     e.preventDefault();
     if(!canOnlineChat || sending || tutor.controller.current || !query.trim() || !checkScope(requestScope)) return;
-    void send(query.trim(),requestScope,chatMode,attachment||undefined);
-    fileSequence.current++;setAttachment("");
-    setQuery("");
+    void send(query.trim(),requestScope,chatMode,attachment||undefined,true);
   }
   async function handleCopyPromptPack() {
     if(!query.trim()) {setErrorBanner("请先填写问题。");return;}
@@ -1697,7 +1703,7 @@ export function Workspace({ subject, offlineMode, llmSettings, initialJump, onJu
             </div>}
             {follow && <div className="flex items-center gap-2 rounded-lg bg-clay-50 p-2 text-xs">
               <span className="min-w-0 flex-1 truncate" title={follow.question}>追问「{follow.question}」 · {follow.scope.label}</span>
-              <button className="btn-secondary btn-sm" onClick={()=>{setFollow(undefined);setPackPreview(null);}}>取消追问</button>
+              <button type="button" className="btn-secondary btn-sm" onClick={()=>{setFollow(undefined);setPackPreview(null);}}>取消追问</button>
             </div>}
             <textarea
               ref={queryInput}

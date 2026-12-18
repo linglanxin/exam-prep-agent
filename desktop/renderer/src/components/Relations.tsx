@@ -3,9 +3,10 @@ import {api} from "@/lib/api";
 import type {LibraryHit,MaterialItem,ShelfItem,SubjectItem} from "@/lib/types";
 import {isMarkdown} from "@/lib/materialFiles";
 import {ORDERED_CATEGORIES} from "./MaterialContextMenu";
-import {studyDialog} from "./studyDialog";
+import {useStudyDialog} from "./studyDialog";
 
 export function Relations({reader,active,open,page,refresh}:{page:number;refresh:()=>Promise<void>;reader:string;active:MaterialItem;open:(s:SubjectItem,h:LibraryHit)=>void}){
+  const studyDialog = useStudyDialog();
   const [ideas,suggest]=useState<Awaited<ReturnType<typeof api.suggestions>>>();
   const [busy,setBusy]=useState(false);
   const [scan,setScan]=useState<{page:number;text:string}>();

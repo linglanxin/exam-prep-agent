@@ -274,7 +274,7 @@ class LocalStore:
             return str(row["value"]) if row else None
 
     def set_config(self, key: str, value: str) -> None:
-        with self._lock:
+        with self._lock, self._conn:
             self._conn.execute(
                 """
                 INSERT INTO local_config (key, value, updated_at)
@@ -283,7 +283,6 @@ class LocalStore:
                 """,
                 (key, value, utc_now_iso()),
             )
-            self._conn.commit()
 
     # --- Subjects & Chapters ---
     def create_subject(
@@ -295,7 +294,7 @@ class LocalStore:
     ) -> dict[str, Any]:
         subject_id = new_id("sub")
         created_at = utc_now_iso()
-        with self._lock:
+        with self._lock, self._conn:
             self._conn.execute(
                 "INSERT INTO subjects (subject_id, name, book_title, isbn, created_at) VALUES (?, ?, ?, ?, ?)",
                 (subject_id, name, book_title, isbn, created_at),
@@ -318,7 +317,6 @@ class LocalStore:
                         "parent_id": parent_id,
                     }
                 )
-            self._conn.commit()
         return {
             "subject_id": subject_id,
             "name": name,
@@ -348,7 +346,7 @@ class LocalStore:
             return [dict(r) for r in rows]
 
     def replace_chapters(self, subject_id: str, chapters: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        with self._lock:
+        with self._lock, self._conn:
             if not self.get_subject(subject_id):
                 raise AppError(404, "NOT_FOUND", "学科不存在")
             self._conn.execute("DELETE FROM chapters WHERE subject_id = ?", (subject_id,))
@@ -370,7 +368,6 @@ class LocalStore:
                         "parent_id": parent_id,
                     }
                 )
-            self._conn.commit()
             return out
 
     def list_chapters(self, subject_id: str) -> list[dict[str, Any]]:
@@ -407,7 +404,7 @@ class LocalStore:
     def create_task(self, subject_id: str, stage: str = "queued") -> dict[str, Any]:
         task_id = new_id("task")
         now = utc_now_iso()
-        with self._lock:
+        with self._lock, self._conn:
             self._conn.execute(
                 """
                 INSERT INTO local_tasks (task_id, subject_id, status, progress_pct, stage, material_ids_json, error_json, updated_at)
@@ -415,7 +412,6 @@ class LocalStore:
                 """,
                 (task_id, subject_id, stage, now),
             )
-            self._conn.commit()
         return {"task_id": task_id, "status": "pending", "progress_pct": 0, "stage": stage}
 
     def update_task(
@@ -428,7 +424,7 @@ class LocalStore:
         material_ids: list[str] | None = None,
         error: dict[str, Any] | None = None,
     ) -> None:
-        with self._lock:
+        with self._lock, self._conn:
             existing = self._conn.execute("SELECT material_ids_json FROM local_tasks WHERE task_id = ?", (task_id,)).fetchone()
             if not existing:
                 return
@@ -442,7 +438,6 @@ class LocalStore:
                 """,
                 (status, progress_pct, stage, mats_json, err_json, utc_now_iso(), task_id),
             )
-            self._conn.commit()
 
     def get_task(self, task_id: str) -> dict[str, Any] | None:
         with self._lock:
@@ -474,7 +469,7 @@ class LocalStore:
         preview_error: str | None = None,
     ) -> dict[str, Any]:
         created_at = utc_now_iso()
-        with self._lock:
+        with self._lock, self._conn:
             self._conn.execute(
                 """
                 INSERT INTO materials (
@@ -496,7 +491,6 @@ class LocalStore:
                     created_at,
                 ),
             )
-            self._conn.commit()
         return self.get_material(material_id)  # type: ignore[return-value]
 
     def get_material(self, material_id: str) -> dict[str, Any] | None:
@@ -520,7 +514,7 @@ class LocalStore:
         *,
         clear_chapter: bool = False,
     ) -> dict[str, Any]:
-        with self._lock:
+        with self._lock, self._conn:
             current = self.get_material(material_id)
             if not current:
                 raise AppError(404, "NOT_FOUND", "资料不存在")
@@ -536,7 +530,6 @@ class LocalStore:
             if new_ch != current["chapter_id"]:
                 for table in ("knowledge_chunks", "exam_questions"):
                     self._conn.execute(f"UPDATE {table} SET chapter_id = ? WHERE material_id = ?", (new_ch, material_id))
-            self._conn.commit()
             return self.get_material(material_id)  # type: ignore[return-value]
 
     def update_material_preview_status(
@@ -547,18 +540,17 @@ class LocalStore:
         status: str,
         preview_error: str | None,
     ) -> dict[str, Any]:
-        with self._lock:
+        with self._lock, self._conn:
             if not self.get_material(material_id):
                 raise AppError(404, "NOT_FOUND", "资料不存在")
             self._conn.execute(
                 "UPDATE materials SET page_count = ?, status = ?, preview_error = ? WHERE material_id = ?",
                 (page_count, status, preview_error, material_id),
             )
-            self._conn.commit()
             return self.get_material(material_id)  # type: ignore[return-value]
 
     def delete_material(self, material_id: str) -> dict[str, Any]:
-        with self._lock:
+        with self._lock, self._conn:
             material = self._conn.execute("SELECT * FROM materials WHERE material_id=?", (material_id,)).fetchone()
             if not material:
                 raise AppError(404, "NOT_FOUND", "资料不存在")
@@ -605,7 +597,6 @@ class LocalStore:
                     except json.JSONDecodeError:
                         pass
 
-            self._conn.commit()
 
         files_to_remove: list[str] = []
         for key in ("raw_rel_path", "preview_rel_path"):
@@ -643,7 +634,7 @@ class LocalStore:
         embeddings: list[list[float]] | None,
     ) -> list[str]:
         chunk_ids: list[str] = []
-        with self._lock:
+        with self._lock, self._conn:
             for idx, item in enumerate(chunks):
                 cid = new_id("chk")
                 has_vec = 1 if (embeddings is not None and idx < len(embeddings)) else 0
@@ -674,7 +665,6 @@ class LocalStore:
                     (cid, subject_id, str(item["content"])),
                 )
                 chunk_ids.append(cid)
-            self._conn.commit()
         return chunk_ids
 
     def list_chunks_for_subject(self, subject_id: str) -> list[dict[str, Any]]:
@@ -837,7 +827,7 @@ class LocalStore:
     ) -> dict[str, Any]:
         created_at = utc_now_iso()
         resolved_source = answer_source if answer_source is not None else ("uploaded" if reference_answer_md else None)
-        with self._lock:
+        with self._lock, self._conn:
             self._conn.execute(
                 """
                 INSERT INTO exam_questions (
@@ -860,7 +850,6 @@ class LocalStore:
                     created_at,
                 ),
             )
-            self._conn.commit()
         return self.get_exam_question(question_id)  # type: ignore[return-value]
 
     def get_exam_question(self, question_id: str) -> dict[str, Any] | None:
@@ -896,7 +885,7 @@ class LocalStore:
         reference_answer_md: str | None,
         mastery_level: str,
     ) -> dict[str, Any]:
-        with self._lock:
+        with self._lock, self._conn:
             current = self.get_exam_question(question_id)
             if not current:
                 raise AppError(404, "NOT_FOUND", "题目不存在")
@@ -909,20 +898,18 @@ class LocalStore:
                 """,
                 (user_answer, feedback_md, final_ref, mastery_level, question_id),
             )
-            self._conn.commit()
             return self.get_exam_question(question_id)  # type: ignore[return-value]
 
     def update_question_figures(self, question_id: str, figure_rel_paths: list[str]) -> dict[str, Any]:
         for rel in figure_rel_paths:
             self.resolve_safe_rel_path(rel)
-        with self._lock:
+        with self._lock, self._conn:
             if not self.get_exam_question(question_id):
                 raise AppError(404, "NOT_FOUND", "题目不存在")
             self._conn.execute(
                 "UPDATE exam_questions SET figure_urls_json = ? WHERE question_id = ?",
                 (json.dumps(figure_rel_paths, ensure_ascii=False), question_id),
             )
-            self._conn.commit()
             return self.get_exam_question(question_id)  # type: ignore[return-value]
 
     def save_question_explanation(
@@ -933,7 +920,7 @@ class LocalStore:
         answer_source: str,
         tags: list[str] | None = None,
     ) -> dict[str, Any]:
-        with self._lock:
+        with self._lock, self._conn:
             current = self.get_exam_question(question_id)
             if not current:
                 raise AppError(404, "NOT_FOUND", "题目不存在")
@@ -950,24 +937,22 @@ class LocalStore:
                 """,
                 (reference_answer_md, answer_source, next_tags_json, question_id),
             )
-            self._conn.commit()
             return self.get_exam_question(question_id)  # type: ignore[return-value]
 
     def update_question_mastery(self, question_id: str, mastery_level: str) -> dict[str, Any]:
         if mastery_level not in ("unattempted", "wrong", "partial", "mastered"):
             raise AppError(422, "VALIDATION_ERROR", f"非法掌握状态: {mastery_level}")
-        with self._lock:
+        with self._lock, self._conn:
             if not self.get_exam_question(question_id):
                 raise AppError(404, "NOT_FOUND", "题目不存在")
             self._conn.execute(
                 "UPDATE exam_questions SET mastery_level = ? WHERE question_id = ?",
                 (mastery_level, question_id),
             )
-            self._conn.commit()
             return self.get_exam_question(question_id)  # type: ignore[return-value]
 
     def delete_exam_question(self, question_id: str) -> dict[str, Any]:
-        with self._lock:
+        with self._lock, self._conn:
             question = self.get_exam_question(question_id)
             if not question:
                 raise AppError(404, "NOT_FOUND", "题目不存在")
@@ -995,7 +980,6 @@ class LocalStore:
                                     still_referenced.add(rel.strip())
                     except json.JSONDecodeError:
                         pass
-            self._conn.commit()
 
         for rel_path in sorted(candidate_figures - still_referenced):
             try:
@@ -1027,7 +1011,7 @@ class LocalStore:
         search_url: str,
         payload: dict[str, Any],
     ) -> None:
-        with self._lock:
+        with self._lock, self._conn:
             self._conn.execute(
                 """
                 INSERT INTO bilibili_video_cache (
@@ -1053,4 +1037,3 @@ class LocalStore:
                     utc_now_iso(),
                 ),
             )
-            self._conn.commit()

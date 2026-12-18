@@ -1,4 +1,4 @@
-import {studyDialog} from "@/components/studyDialog";
+import {useStudyDialog} from "@/components/studyDialog";
 import { useEffect, useRef, useState } from "react";
 import type { PDFDocumentProxy, PDFPageProxy } from "pdfjs-dist";
 import { api } from "@/lib/api";
@@ -165,6 +165,7 @@ export function PageOverlay({tools, canEdit}: {tools: Tools; canEdit: boolean}) 
 }
 
 export function PdfTools({doc,tools,go,offline,excerpt,collect,crop}: {crop?:()=>boolean;collect?:(marks:Annotation[])=>void;excerpt?:(quote:string,page:number)=>void;doc: PDFDocumentProxy; tools: Tools; go:(page:number)=>void;offline:boolean}) {
+  const studyDialog = useStudyDialog();
   const [more,setMore] = useState(false);
   const [panel, setPanel] = useState("");
   const [text,setText] = useState("");
