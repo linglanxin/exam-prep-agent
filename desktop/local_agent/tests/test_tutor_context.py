@@ -25,7 +25,7 @@ def test_scoped_stream_and_lexical_recovery(tmp_path):
         data = dict(query="快速排序", page=15, materials=[version], selection="这是划选",
                     history=[dict(question="前文问题", answer="之前回答 [S4]")])
         settings = client.get("/local/settings/llm").json()
-        assert settings["accepts_image"] and not settings["supports_web_search"]
+        assert settings["accepts_image"] and settings["supports_web_search"]
         stream = dict(**data, source_id=settings["source_id"], request_id="turn", session_id="session", provider="deepseek", model="deepseek-v4-pro")
         events = [json.loads(line) for line in client.post(url+"/chat/stream", json=stream).text.splitlines()]
         assert [e["type"] for e in events] == ["start","retrieval","delta","result","done"]

@@ -26,6 +26,8 @@ def schema(name):
 
 
 def dispatch(method, params, call):
+    if params is None:
+        params = {}
     if method == "initialize":
         requested = params.get("protocolVersion")
         version = requested if requested in {"2024-11-05","2025-03-26","2025-06-18","2025-11-25"} else "2025-11-25"
@@ -39,6 +41,8 @@ def dispatch(method, params, call):
     if method != "tools/call":
         raise LookupError()
     name, args = params.get("name"), params.get("arguments", {})
+    if args is None:
+        args = {}
     if not isinstance(name, str) or name not in TOOLS or not isinstance(args, dict):
         raise ValueError()
     _, required, optional = TOOLS[name]
@@ -69,7 +73,7 @@ def run(pipe):
                 continue
             response["id"] = request["id"]
             params = request.get("params", {})
-            if not isinstance(params, dict):
+            if params is not None and not isinstance(params, dict):
                 raise ValueError()
             response["result"] = dispatch(request.get("method"), params, call)
         except json.JSONDecodeError:

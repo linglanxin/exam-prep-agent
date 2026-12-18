@@ -1,5 +1,28 @@
+import {useEffect, useRef} from "react";
+
+export function useStudyDialog() {
+  const pending = useRef(new Set<AbortController>());
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      for (const controller of pending.current) controller.abort();
+      pending.current.clear();
+    };
+  }, []);
+  return async (title:string, message:string, action:string, initial?:string) => {
+    if (!mounted.current) return null;
+    const controller = new AbortController();
+    pending.current.add(controller);
+    try { return await showDialog(controller.signal,title,message,action,initial); }
+    finally { pending.current.delete(controller); }
+  };
+}
+
 // Chromium handles modal focus trapping, Escape, and return to the trigger.
-export function studyDialog(title:string, message:string, action:string, initial?:string) {
+function showDialog(signal:AbortSignal, title:string, message:string, action:string, initial?:string) {
+  if (signal.aborted) return Promise.resolve(null);
   return new Promise<string|null>(resolve=>{
     const dialog=document.createElement("dialog");
     dialog.className="study-dialog";
@@ -39,12 +62,25 @@ export function studyDialog(title:string, message:string, action:string, initial
     form.append(footer);
     dialog.append(form);
     document.body.append(dialog);
-    dialog.onclose=()=>{
+    function dispose() {
+      signal.removeEventListener("abort",abort);
+      dialog.onclose=null;
+      if (dialog.open) dialog.close();
       dialog.remove();
+    }
+    function abort() { dispose(); resolve(null); }
+    dialog.onclose=()=>{
+      dispose();
       resolve(dialog.returnValue==="ok" ? (initial===undefined ? "ok" : field.value.trim()) : null);
     };
-    dialog.showModal();
-    if(initial!==undefined) field.select();
-    else cancel.focus();
+    signal.addEventListener("abort",abort,{once:true});
+    try {
+      dialog.showModal();
+      if(initial!==undefined) field.select();
+      else cancel.focus();
+    } catch(error) {
+      dispose();
+      throw error;
+    }
   });
 }

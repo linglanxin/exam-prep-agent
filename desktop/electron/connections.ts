@@ -19,7 +19,7 @@ export function installConnections(window:()=>BrowserWindow|null, account:()=>st
   const events:{time:number;client:string;tool:string;status:string}[]=[];
   const command=app.isPackaged?path.join(process.resourcesPath,"study_mcp.exe"):
     path.resolve(__dirname,"../../local_agent/dist/study_mcp.exe");
-  let owner="", locked=false, position:Position|undefined;
+  let owner="", locked=false, suspended=false, position:Position|undefined;
   function record(g:Grant,tool:string,status:string) {
     events.unshift({time:Date.now(),client:g.client,tool,status});
     events.length=Math.min(100,events.length);
@@ -30,13 +30,17 @@ export function installConnections(window:()=>BrowserWindow|null, account:()=>st
     g.server.close();
   }
   const clientsApi=clientActions(connected,url,token);
-  function reset() {
+  function revoke() {
     clientsApi.reset();
     grants.forEach(close);
-    position=undefined;owner="";events.length=0;
+    position=undefined;events.length=0;
+  }
+  function reset() {
+    owner="";
+    revoke();
   }
   function connected() {
-    return !locked && !!owner && owner===account() && !!window() && !window()?.isDestroyed();
+    return !locked && !suspended && !!owner && owner===account() && !!window() && !window()?.isDestroyed();
   }
   function authorized(g:Grant,socket:Socket) {
     return grants.get(g.id)===g && connected() && g.socket===socket && !socket.destroyed &&
@@ -84,11 +88,11 @@ export function installConnections(window:()=>BrowserWindow|null, account:()=>st
     if(event.sender!==window()?.webContents || event.senderFrame!==event.sender.mainFrame) throw Error("不可用");
     if(op==="owner") {
       if(value!==owner) reset();
-      if(value && !locked && value===account()) owner=value;
+      if(value && value===account()) owner=value;
       return;
     }
     if(op==="position") {position=value||undefined;return;}
-    if(!connected()) {reset();throw Error("请重新登录后开启外部连接");}
+    if(!connected()) {revoke();throw Error("请重新登录后开启外部连接");}
     if(op==="client-inventory") return clientInventory();
     if(["client-status","client-ready","client-stop","client-logout","client-test","client-login","client-ask"].includes(op)) return clientsApi.invoke(op,value);
     if(op==="status") return {ready:fs.existsSync(command),events,grants:[...grants.values()].map(g=>({
@@ -141,10 +145,11 @@ export function installConnections(window:()=>BrowserWindow|null, account:()=>st
     for(const g of grants.values()) if(g.expires && (g.expires<=Date.now() || !connected())) g.socket?.destroy();
   },5000);
   timer.unref();
-  powerMonitor.on("lock-screen",()=>{locked=true;reset();});
-  powerMonitor.on("unlock-screen",()=>{locked=false;owner=account()||"";});
-  powerMonitor.on("suspend",reset);
-  powerMonitor.on("resume",()=>{if(!locked)owner=account()||"";});
+  // Only the renderer can assert an online owner. Power events never grant access.
+  powerMonitor.on("lock-screen",()=>{locked=true;revoke();});
+  powerMonitor.on("unlock-screen",()=>{locked=false;});
+  powerMonitor.on("suspend",()=>{suspended=true;revoke();});
+  powerMonitor.on("resume",()=>{suspended=false;});
   app.on("before-quit",reset);
   return reset;
 }

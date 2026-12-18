@@ -1,5 +1,5 @@
-import {studyDialog} from "@/components/studyDialog";
-import {useState} from "react";
+import {useStudyDialog} from "@/components/studyDialog";
+import {useEffect,useState,useRef} from "react";
 
 const routes:Record<string,string>={
   "OpenCode":"MCP · 本地命令",
@@ -12,11 +12,17 @@ const routes:Record<string,string>={
 const detection:Record<string,string>={command:"发现命令",desktop:"发现桌面端",stale:"安装记录路径失效",missing:"未发现入口"};
 interface Capabilities {version:string;loggedIn:boolean;verified:boolean}
 export function ClientSettings({offline}:{offline:boolean}) {
+  const studyDialog = useStudyDialog();
   const [status,setStatus]=useState<Capabilities>();
   const [inventory,setInventory]=useState<Record<string,string>>();
   const [busy,setBusy]=useState("");
   const [error,setError]=useState("");
   const bridge=window.desktopBridge?.studyBridge;
+  const loginId=useRef<string|undefined>(undefined);
+  function cancelLogin(){
+    if(loginId.current) void bridge?.("client-stop",{id:loginId.current}).catch(()=>setError("取消失败，请重试"));
+  }
+  useEffect(()=>()=>cancelLogin(),[]);
   async function run(op:string) {
     if(!bridge || busy || offline) return;
     if(op==="client-logout" && !await studyDialog("退出 Codex","仅退出本软件独立目录中的登录。下次使用需重新登录。","退出")) return;
@@ -26,11 +32,12 @@ export function ClientSettings({offline}:{offline:boolean}) {
       void bridge("client-inventory").then(value=>setInventory(value as Record<string,string>))
         .catch(()=>setInventory({}));
     }
-    try {setStatus(await bridge(op) as Capabilities);}
+    if(op==="client-login") loginId.current=crypto.randomUUID();
+    try {setStatus(await bridge(op,loginId.current?{id:loginId.current}:undefined) as Capabilities);}
     catch(e) {
       setError(e instanceof Error?e.message.replace(/^.*?Error: /,""):"客户端不可用");
       setStatus(undefined);
-    } finally {setBusy("");}
+    } finally {loginId.current=undefined;setBusy("");}
   }
   return <section className="card space-y-3 p-4 text-sm">
     <div className="flex flex-wrap justify-between gap-2">
@@ -42,6 +49,8 @@ export function ClientSettings({offline}:{offline:boolean}) {
     <div className="flex flex-wrap items-center gap-3">
       <button disabled={offline||!bridge||!!busy} className="btn-secondary btn-sm" onClick={()=>void run("client-status")}>检测客户端</button>
       {status && !status.loggedIn && <button disabled={offline||!!busy} className="btn-primary btn-sm" onClick={()=>void run("client-login")}>官方登录</button>}
+      {busy==="client-login" && <button type="button" className="btn-secondary btn-sm"
+        onClick={cancelLogin}>取消登录</button>}
       {status?.loggedIn && !status.verified && <button disabled={offline||!!busy} className="btn-primary btn-sm" onClick={()=>void run("client-test")}>验证一次问答</button>}
       {status?.loggedIn && <button disabled={offline||!!busy} className="btn-secondary btn-sm" onClick={()=>void run("client-logout")}>退出独立登录</button>}
       <span className="text-xs text-ink-500">{status?.version}</span>

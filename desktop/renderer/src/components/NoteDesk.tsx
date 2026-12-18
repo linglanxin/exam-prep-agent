@@ -1,4 +1,4 @@
-import {studyDialog} from "@/components/studyDialog";
+import {useStudyDialog} from "@/components/studyDialog";
 import { useEffect, useRef, useState } from "react";
 import { api, fetchLocalBinary } from "@/lib/api";
 import { isMarkdown } from "@/lib/materialFiles";
@@ -7,7 +7,7 @@ import {MarkdownMath} from "./MarkdownMath";
 import { candidates, renderLinks, parseNote, portable, type Index, type Link } from "@/lib/wiki";
 import { readPreference, savePreference } from "@/lib/reading";
 
-interface Draft { id:string; revision?:string; title:string; body:string; pins: Link[] }
+interface Draft { importId?:string; id:string; revision?:string; title:string; body:string; pins: Link[] }
 const blank = (): Draft => ({ id:"",title:"",body:"",pins:[] });
 const message = (e:unknown) => e instanceof Error ? e.message : "无法完成笔记操作";
 const name = (m:MaterialItem) => m.display_name || m.filename;
@@ -17,6 +17,7 @@ async function read(m:MaterialItem) {
 
 export function useNotes(sid:string,scope:string,materials:MaterialItem[],offline:boolean,
   open:(m:MaterialItem,page?:number)=>void, refresh:()=>Promise<void>) {
+  const studyDialog = useStudyDialog();
   const [panel,setPanel] = useState<"AI"|"笔记"|"关联">("AI");
   const [indexes,setIndexes] = useState<Index[]>([]);
   const [notice,setNotice] = useState("");
@@ -28,6 +29,9 @@ export function useNotes(sid:string,scope:string,materials:MaterialItem[],offlin
   const [jump,setJump] = useState<{id:string;anchor?:string;offset?:number}>();
   const [choice,setChoice] = useState<{src:Index;link:Link}>();
   const editing = useRef(draft);
+  const generation = useRef(0);
+  const operation = useRef<"select" | "save" | null>(null);
+  useEffect(() => () => { generation.current++; }, []);
   const files = materials.filter(m=>isMarkdown(m.filename));
   useEffect(()=>{
     let live = true;
@@ -63,37 +67,54 @@ export function useNotes(sid:string,scope:string,materials:MaterialItem[],offlin
     setDraft(next); setDirty(false); setBlocked(false); setNotice(""); savePreference(key,null);
   }
   async function select(id:string) {
-    if (busy || (dirty && !await studyDialog("切换笔记","当前笔记还有未保存的修改。","放弃修改"))) return;
-    const file = files.find(m=>m.material_id===id);
-    if (!file) {reset();return;}
+    if (operation.current || editing.current !== draft) return;
+    operation.current = "select";
+    const epoch = ++generation.current;
     setBusy(true);
     try {
+      if (dirty && !await studyDialog("切换笔记","当前笔记还有未保存的修改。","放弃修改")) return;
+      if (epoch !== generation.current || editing.current !== draft) return;
+      const file = files.find(m=>m.material_id===id);
+      if (!file) { reset(); return; }
       const body = await read(file);
-      const index = indexes.find(n=>n.material_id===id);
+      if (epoch !== generation.current || editing.current !== draft) return;
+      const matches = (n:Index) => n.material_id===id && n.revision_id===file.revision_id;
+      // Index hydration may still be in flight on first open.
+      const index = indexes.find(matches) ?? (await api.notes(sid)).notes.find(matches);
+      if (epoch !== generation.current || editing.current !== draft) return;
       const title = file.filename.replace(/\.md$|\.markdown$/i,"");
       if (index?.editable) reset({id,revision:file.revision_id,title,body,pins:index.links});
       else {
-        reset();
-        change({id:"",title:title+" 副本",body:body+"\n\n来源：[["+file.filename+"]]\n",pins:index?.links || []});
+        reset({importId:id,id:"",title:title+" 副本",body:body+"\n\n来源：[["+file.filename+"]]\n",pins:index?.links || []});
       }
-    } catch(e) { setNotice(message(e)); }
-    finally {setBusy(false);}
+    } catch(e) { if (epoch === generation.current) setNotice(message(e)); }
+    finally { operation.current=null; setBusy(false); }
   }
   const source = files.find(m=>m.material_id===draft.id) || {};
   async function save(copy=false) {
-    if (!draft.title.trim() || busy || offline) return;
+    if (!draft.title.trim() || operation.current || offline || editing.current !== draft) return;
+    operation.current = "save";
+    const epoch = generation.current;
     setBusy(true);
     try {
       const parsed = parseNote(draft.body,source,materials,draft.pins);
       const saved = await api.saveNote(sid,copy?"":draft.id,{title:draft.title+(copy?" 副本":""),
         body:draft.body,...parsed,expected_revision:copy?undefined:draft.revision});
-      const next = {...editing.current,id:saved.material_id,revision:saved.revision_id,
-        title:copy ? saved.filename.replace(/\.md$/i,"") : editing.current.title,pins:parsed.links};
+      if (epoch !== generation.current || editing.current.id !== draft.id) return;
+      const latest = editing.current;
+      const next = {...latest, importId:undefined, id:saved.material_id, revision:saved.revision_id,
+        title:copy && latest.title===draft.title ? saved.filename.replace(/\.md$/i,"") : latest.title,
+        pins:latest === draft ? parsed.links : latest.pins};
       if (editing.current === draft) {reset(next);setNotice("已保存到本地");}
       else change(next);
-      await refresh();
-    } catch(e) {setBlocked(true);setNotice(message(e));}
-    finally {setBusy(false);}
+      try { await refresh(); }
+      catch {
+        if (epoch === generation.current) setNotice("笔记已保存，资料列表刷新失败");
+      }
+    } catch(e) {
+      if (epoch === generation.current) { setBlocked(true); setNotice(message(e)); }
+    }
+    finally { operation.current=null; setBusy(false); }
   }
   useEffect(()=>{
     if (!dirty || busy || blocked || offline || !draft.title.trim() || !draft.body.trim()) return;
@@ -141,7 +162,7 @@ export function useNotes(sid:string,scope:string,materials:MaterialItem[],offlin
     try {
       await api.indexNote(sid,src.material_id,{expected_revision:src.revision_id,headings:src.headings,links});
       setIndexes(old=>old.map(i=>i.material_id===src.material_id?{...i,links}:i));
-      if (draft.id===src.material_id) {
+      if (editing.current===draft && draft.id===src.material_id && !operation.current) {
         const next={...draft,pins:links};
         if (dirty) change(next); else reset(next);
       }
@@ -153,6 +174,7 @@ export function useNotes(sid:string,scope:string,materials:MaterialItem[],offlin
 }
 
 export function NoteDesk({notes:n,active,page}:{notes:ReturnType<typeof useNotes>;active:MaterialItem|null;page:number}) {
+  const studyDialog = useStudyDialog();
   const editor=useRef<HTMLTextAreaElement>(null);
   const [cursor,setCursor]=useState(0);
   const [preview,setPreview]=useState(false);
@@ -252,10 +274,10 @@ export function NoteDesk({notes:n,active,page}:{notes:ReturnType<typeof useNotes
     {n.panel==="笔记" ? <>
       <div className="flex gap-1">
         <select aria-label="选择笔记" className="input min-w-0 flex-1 !text-xs" disabled={n.busy || offline}
-          value={draft.id} onChange={e=>void n.select(e.target.value)}>
+          value={draft.importId || draft.id} onChange={e=>void n.select(e.target.value)}>
           <option value="">新笔记</option>
           {n.files.map(m=><option key={m.material_id} value={m.material_id}>
-            {m.folder ? m.folder+"/":""}{name(m)}{n.indexes.find(i=>i.material_id===m.material_id)?.editable?"":" · 创建副本"}
+            {m.folder ? m.folder+"/":""}{name(m)}{n.indexes.find(i=>i.material_id===m.material_id)?.editable?"":" · 原件只读"}
           </option>)}
         </select>
         <button disabled={n.busy || offline} className="btn-secondary btn-sm" onClick={()=>void n.select("")}>新建</button>
@@ -288,7 +310,7 @@ export function NoteDesk({notes:n,active,page}:{notes:ReturnType<typeof useNotes
           }}/>
       </section>}
       <div className="flex flex-wrap items-center gap-2 text-xs">
-        <button className="btn-primary btn-sm" disabled={n.busy || offline || !draft.title.trim()} onClick={()=>void n.save()}>保存笔记</button>
+        <button className="btn-primary btn-sm" disabled={n.busy || offline || !draft.title.trim()} onClick={()=>void n.save()}>{draft.importId ? "保存为副本" : "保存笔记"}</button>
         {n.blocked && <button disabled={n.busy || offline} onClick={()=>void n.save(true)}>另存副本</button>}
         {active && <button disabled={offline} onClick={()=>n.append("[["+active.filename+(isMarkdown(active.filename)?"":"#page="+page)+"]]",active)}>引用当前页</button>}
         <button onClick={exportNote}>导出当前笔记</button>

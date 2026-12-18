@@ -94,7 +94,7 @@ export function MarkdownMath({
         rehypePlugins={[rehypeKatex, [rehypeSanitize, katexSanitizeSchema]]}
         components={{
           // Never fetch a tracking image or a local relative path from an imported note.
-          ...(documentMode ? { img: ({ alt }: { alt?: string }) => <span>[图片 · {alt || "未加载"}]</span> } : {}),
+          img: ({ alt }) => <span>[图片 · {alt || "未加载"}]</span>,
           ...(inline ? { p: ({ children }) => <span>{children}</span> } : {}),
           a: ({ href, children }) => {
             if (documentMode && onWiki && href && /^#wiki-[0-9]+$/.test(href)) {

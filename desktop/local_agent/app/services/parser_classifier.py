@@ -2,7 +2,7 @@ from pathlib import Path
 from typing import Any
 
 from PIL import Image
-from app.services.local_ocr import recognize, scan_page
+from app.services.local_ocr import recognize, scan_pages
 from docx import Document
 from pptx import Presentation
 from pypdf import PdfReader
@@ -17,13 +17,15 @@ def _extract_pdf_pages_text(pdf_path: Path, llm_router: LLMRouter | None) -> lis
     reader = PdfReader(str(pdf_path))
     for page_no, page in enumerate(reader.pages, start=1):
         txt = (page.extract_text() or "").strip()
-        if not txt:
-            try:
-                txt = scan_page(pdf_path,page_no)
-            except Exception:
-                # A rasterization failure should not prevent reading the original.
-                txt = ""
-        pages.append({"preview_page_no": page_no, "text": txt or f"[第{page_no}页]"})
+        pages.append({"preview_page_no": page_no, "text": txt})
+    missing = [p["preview_page_no"] for p in pages if not p["text"]]
+    if missing:
+        try:
+            found = scan_pages(pdf_path, missing)
+        except Exception:
+            found = {}
+        for number in missing:
+            pages[number-1]["text"] = found.get(number) or f"[第{number}页]"
     return pages or [{"preview_page_no": 1, "text": pdf_path.stem}]
 
 

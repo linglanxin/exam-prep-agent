@@ -9,7 +9,7 @@ from app.db.local_store import LocalStore
 from app.services.embedding_client import EmbeddingClient
 from app.services.llm_router import LLMRouter
 from app.services.question_splitter import is_exam_header_noise
-from app.services.tutor_agent import build_sources
+from app.services.tutor_agent import build_sources, public_sources
 
 VALID_MASTERY = ("unattempted", "wrong", "partial", "mastered")
 
@@ -221,7 +221,7 @@ class QuizService:
             "reference_answer_md": parsed_ref,
             "answer_source": "ai_generated",
             "knowledge_tags": merged_tags,
-            "sources": sources,
+            "sources": public_sources(sources),
         }
 
     def update_mastery(self, question_id: str, mastery_level: str) -> dict[str, Any]:
@@ -298,7 +298,7 @@ class QuizService:
             "mastery_level": parsed["mastery_level"],
             "feedback_md": parsed["feedback_md"],
             "reference_answer_md": parsed["reference_answer_md"],
-            "sources": sources,
+            "sources": public_sources(sources),
         }
 
     def _grade_offline(self, question: dict[str, Any], user_answer: str) -> dict[str, Any]:

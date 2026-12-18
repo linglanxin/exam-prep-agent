@@ -1,4 +1,6 @@
 """Private bridge endpoint. Only Electron supplies a grant, never MCP arguments."""
+import codecs
+import hashlib
 import json
 import re
 from typing import Literal
@@ -39,6 +41,39 @@ class Arguments(BaseModel):
 
 def deny():
     raise AppError(403, "MCP_SCOPE_DENIED", "未授权、版本已变化或定位不可用")
+
+
+def markdown_snapshot(db, mid, sid, revision):
+    row = db.execute("""SELECT m.raw_rel_path,i.fingerprint FROM active_materials m
+        JOIN library_items i USING(material_id) WHERE m.material_id=? AND m.subject_id=?
+        AND m.revision_id=? AND m.category!='exam_paper'""",(mid,sid,revision)).fetchone()
+    if not row or not row[1]:
+        deny()
+    return tuple(row)
+
+
+def markdown_text(store, snapshot, heading):
+    # Verify every byte. Page reads only need a UTF-8 prefix of 4001 characters.
+    relative_path, fingerprint = snapshot
+    digest = hashlib.sha256()
+    total = 0
+    data = bytearray()
+    try:
+        with store.resolve_safe_rel_path(relative_path).open("rb") as handle:
+            while chunk := handle.read(65536):
+                total += len(chunk)
+                if total > 50 * 1024 * 1024:
+                    deny()
+                digest.update(chunk)
+                if heading or not data:
+                    data.extend(chunk)
+        if digest.hexdigest() != fingerprint:
+            deny()
+        if heading:
+            return section(data.decode("utf-8-sig"), heading)
+        return codecs.getincrementaldecoder("utf-8-sig")().decode(data)[:4001]
+    except (OSError, UnicodeError):
+        deny()
 
 
 def section(body, title):
@@ -123,16 +158,24 @@ def read(payload: Read, request: Request):
                     if len(found) == 8:
                         break
             return found
-        if tool == "read_section":
-            if not args.heading or not item["filename"].lower().endswith((".md", ".markdown")):
-                deny()
-            rows = db.execute("""SELECT content FROM knowledge_chunks WHERE material_id=?
-                               AND subject_id=? ORDER BY rowid LIMIT 2500""", (mid,sid))
-            return dict(result, text=section("".join(row[0] for row in rows), args.heading))
+        markdown = item["filename"].lower().endswith((".md", ".markdown"))
         page = location.page
-        if not page or page > max(1, item["page_count"] or 1):
+        if tool == "read_section":
+            if not args.heading or not markdown:
+                deny()
+        elif not page or page > max(1, item["page_count"] or 1):
             deny()
-        rows = db.execute("""SELECT content FROM knowledge_chunks WHERE material_id=? AND subject_id=?
-                            AND preview_page_no=? ORDER BY rowid LIMIT 12""", (mid,sid,page))
-        text = "\n".join(r[0] for r in rows)
-        return dict(result, page=page, text=text[:4000], truncated=len(text)>4000)
+        if not markdown:
+            rows = db.execute("""SELECT content FROM knowledge_chunks WHERE material_id=? AND subject_id=?
+                                AND preview_page_no=? ORDER BY rowid LIMIT 12""", (mid,sid,page))
+            text = "\n".join(r[0] for r in rows)
+            return dict(result, page=page, text=text[:4000], truncated=len(text)>4000)
+        snapshot = markdown_snapshot(db, mid, sid, location.revision_id)
+
+    text = markdown_text(store, snapshot, args.heading)
+    with store._lock:
+        if markdown_snapshot(db, mid, sid, location.revision_id) != snapshot:
+            deny()
+    if tool == "read_section":
+        return dict(result, text=text)
+    return dict(result, page=page, text=text[:4000], truncated=len(text)>4000)

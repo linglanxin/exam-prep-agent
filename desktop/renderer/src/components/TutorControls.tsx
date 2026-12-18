@@ -1,4 +1,4 @@
-import {studyDialog} from "@/components/studyDialog";
+import {useStudyDialog} from "@/components/studyDialog";
 import {useEffect, useRef, useState} from "react";
 import {api} from "@/lib/api";
 import type {ChatBadge, CitationSource, MaterialItem, WebSource} from "@/lib/types";
@@ -53,6 +53,7 @@ export function historyFor(messages:Message[], scope:ReadingScope, through?:stri
 }
 
 export function useTutorControls(key:string, file:MaterialItem|null, page:number, files:MaterialItem[], selected:string[], reader?:string, sid?:string) {
+  const studyDialog = useStudyDialog();
   const [kind,setKind]=useState<Kind>("自动");
   const [selection,setSelection]=useState({text:"",page:0});
   const quote=selection.page===page?selection.text:"";

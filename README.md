@@ -1,4 +1,4 @@
-# 期末复习 AI 助教（Exam Prep Agent · V1.0.7）
+# 期末复习 AI 助教（Exam Prep Agent · V1.0.9）
 
 面向中国大陆大学生的本地优先期末复习桌面工作台，采用 **「Windows 桌面端 Agent（Electron + React 19 + 本地 Python FastAPI Sidecar + SQLite/`sqlite-vec`）」 + 「阿里云轻量辅助后端（Go 1.23 `cloud_helper`）」** 架构：
 
@@ -6,9 +6,18 @@
 - **云端辅助服务**：管理账号、邀请码和配额，提供 `BAAI/bge-m3`（1024 维）向量化代理及 LibreOffice 转 PDF 兜底。
 - **多供应商 BYOK + 模式 B 无 Key 可用**：支持 DeepSeek（`deepseek-flash` / `deepseek-v4-pro`）、OpenAI、Anthropic、Gemini 与自定义中转站；未配置任何 Key 时也可整理课件、本地检索并使用「一键复制打包提示词（模式 B）」。
 
-[下载 Windows x64 安装包](https://github.com/linglanxin/exam-prep-agent/releases/download/v1.0.7/ExamPrepAgent-Setup-1.0.7-x64.exe) · [更新记录](https://github.com/linglanxin/exam-prep-agent/releases/tag/v1.0.7)
+[已发布版本与下载](https://github.com/linglanxin/exam-prep-agent/releases) · [v1.0.9 稳定性修复与验证](docs/v1.0.9稳定性修复.md)
 
-## 1.0.7 新功能与升级
+## 1.0.9 稳定性修复
+
+当前源码版本为 1.0.9，安装包以发布页实际列出的版本为准。
+
+- 修复切换笔记时的保存冲突。打开导入的 Markdown 不再自动创建副本。
+- 连续阅读支持在下一页划选，缩放时尽量保持阅读位置。文件夹增量扫描会跳过不可读子目录。
+- 取消追问保留草稿。聊天图片默认以文字占位，联网核实失败时明确提示。
+- 修复历史版本恢复、批注迁移、外部读取范围和客户端取消操作。资料库沿用 v7。
+
+## 资料管理与升级
 
 - 按文件夹、章节和标签整理资料，支持收藏、回收站、版本管理与跨课程查找。
 - PDF 支持目录、文字查找、高亮、批注与对照阅读。可将选区摘到 Markdown 笔记，通过双向链接返回原文。
@@ -84,4 +93,4 @@ npm install
 npm run dist:win
 ```
 
-生成的安装包位于 `desktop/release/ExamPrepAgent-Setup-1.0.7-x64.exe`。开发环境下默认指向本地 `http://127.0.0.1:18090`；如需指向自建云服务器，请在启动或打包前设置环境变量 `CLOUD_HELPER_URL=http://<YOUR_SERVER_IP>:18090`（前端开发模式可通过 `VITE_CLOUD_HELPER_URL` 指定）。
+生成的安装包位于 `desktop/release/ExamPrepAgent-Setup-1.0.9-x64.exe`。开发环境下默认指向本地 `http://127.0.0.1:18090`；如需指向自建云服务器，请在启动或打包前设置环境变量 `CLOUD_HELPER_URL=http://<YOUR_SERVER_IP>:18090`（前端开发模式可通过 `VITE_CLOUD_HELPER_URL` 指定）。

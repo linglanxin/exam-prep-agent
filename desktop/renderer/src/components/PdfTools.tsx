@@ -1,4 +1,4 @@
-import {studyDialog} from "@/components/studyDialog";
+import {useStudyDialog} from "@/components/studyDialog";
 import { useEffect, useRef, useState } from "react";
 import type { PDFDocumentProxy, PDFPageProxy } from "pdfjs-dist";
 import { api } from "@/lib/api";
@@ -69,6 +69,7 @@ type Tools = ReturnType<typeof usePdfTools>;
 export function PageOverlay({tools, canEdit}: {tools: Tools; canEdit: boolean}) {
   const {rendered, mode, marks, draft, setDraft, needle} = tools;
   const layer = useRef<HTMLDivElement>(null);
+  const [textReady,setTextReady]=useState<RenderedPage|null>(null);
   const start = useRef<[number,number] | null>(null);
   const [box,setBox] = useState<Rect | null>(null);
   const [message,setMessage] = useState("");
@@ -88,15 +89,18 @@ export function PageOverlay({tools, canEdit}: {tools: Tools; canEdit: boolean}) 
       await text.render();
       if (!live) return;
       if (!el.textContent?.trim()) setMessage("此页没有可选文字，可切换框选");
-      if (needle) {
-        for (const span of el.querySelectorAll("span")) {
-          if (span.textContent?.toLowerCase().includes(needle)) span.classList.add("reader-match");
-        }
-        el.querySelector(".reader-match")?.scrollIntoView({block:"nearest"});
-      }
+      setTextReady(rendered);
     })().catch(() => { if (live) setMessage("未能读取文字层，可使用框选"); });
     return () => { live = false; text?.cancel(); el.replaceChildren(); };
-  }, [rendered, needle]);
+  }, [rendered]);
+  useEffect(()=>{
+    const el=layer.current;
+    if(!el || !rendered || rendered!==textReady) return;
+    for(const span of el.querySelectorAll("span")){
+      span.classList.toggle("reader-match",!!needle && !!span.textContent?.toLowerCase().includes(needle));
+    }
+    if(needle) el.querySelector(".reader-match")?.scrollIntoView({block:"nearest"});
+  },[rendered,textReady,needle]);
   if (!rendered) return null;
   const page = rendered.page.pageNumber;
   const rotation = rendered.rotation;
@@ -165,6 +169,7 @@ export function PageOverlay({tools, canEdit}: {tools: Tools; canEdit: boolean}) 
 }
 
 export function PdfTools({doc,tools,go,offline,excerpt,collect,crop}: {crop?:()=>boolean;collect?:(marks:Annotation[])=>void;excerpt?:(quote:string,page:number)=>void;doc: PDFDocumentProxy; tools: Tools; go:(page:number)=>void;offline:boolean}) {
+  const studyDialog = useStudyDialog();
   const [more,setMore] = useState(false);
   const [panel, setPanel] = useState("");
   const [text,setText] = useState("");

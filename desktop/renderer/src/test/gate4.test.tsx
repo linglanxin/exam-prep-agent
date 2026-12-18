@@ -67,7 +67,7 @@ describe("Verification Gate 4 — Desktop Frontend Automated Suite", () => {
     expect(screen.getByTestId("open-register-hint")).toBeInTheDocument();
   });
 
-  it("2. Clicking structured [S1] badge in Workspace updates middle PDF preview target page", async () => {
+  it.each(["citation jump", "cancel follow-up", "dialog exception and unmount"])("Workspace chat %s", async scenario => {
     const subject: SubjectItem = {
       subject_id: "sub_ds",
       name: "数据结构",
@@ -80,7 +80,7 @@ describe("Verification Gate 4 — Desktop Frontend Automated Suite", () => {
       base_url: "https://api.deepseek.com",
       fast_model: "deepseek-flash",
       reasoning_model: "deepseek-v4-pro",
-      supports_web_search: false,
+      supports_web_search: scenario==="dialog exception and unmount",
       api_key_masked: "sk-****1234",
     };
 
@@ -141,7 +141,7 @@ describe("Verification Gate 4 — Desktop Frontend Automated Suite", () => {
     });
     vi.stubGlobal("fetch", fetchMock);
 
-    render(<Workspace subject={subject} offlineMode={false} llmSettings={llmSettings} />);
+    const view=render(<Workspace subject={subject} offlineMode={false} llmSettings={llmSettings} />);
 
     // Initial PDF page is 1
     await waitFor(() => expect(screen.getByTestId("pdf-current-page")).toHaveTextContent("1"));
@@ -149,9 +149,36 @@ describe("Verification Gate 4 — Desktop Frontend Automated Suite", () => {
     // Ask question and click [S1] badge
     const textarea = screen.getByPlaceholderText(/输入概念或题目/);
     fireEvent.change(textarea, { target: { value: "快速排序复杂度？" } });
+    if(scenario==="dialog exception and unmount"){
+      const show=HTMLDialogElement.prototype.showModal;
+      HTMLDialogElement.prototype.showModal=vi.fn().mockImplementationOnce(()=>{throw Error("dialog failure");});
+      try {
+        fireEvent.click(screen.getByTestId("chat-send-btn"));
+        await screen.findByText(/dialog failure/);
+        expect(document.querySelector("dialog")).toBeNull();
+        expect(textarea).toHaveValue("快速排序复杂度？");
+        fireEvent.click(screen.getByTestId("chat-send-btn"));
+        expect(document.querySelector("dialog")).not.toBeNull();
+        view.unmount();
+        await Promise.resolve();
+        expect(document.querySelector("dialog")).toBeNull();
+        expect(fetchMock.mock.calls.some(([url])=>String(url).endsWith("/chat/stream"))).toBe(false);
+      } finally {HTMLDialogElement.prototype.showModal=show;}
+      return;
+    }
     fireEvent.click(screen.getByTestId("chat-send-btn"));
 
     const citationBtn = await screen.findByTestId("citation-S1");
+    if(scenario==="cancel follow-up"){
+      fireEvent.click(screen.getByText("追问"));
+      fireEvent.change(textarea,{target:{value:"保留草稿"}});
+      const cancel=screen.getByText("取消追问");
+      expect(cancel).toHaveAttribute("type","button");
+      fireEvent.click(cancel);
+      expect(textarea).toHaveValue("保留草稿");
+      expect(fetchMock.mock.calls.filter(([url])=>String(url).endsWith("/chat/stream"))).toHaveLength(1);
+      return;
+    }
     fireEvent.change(textarea, {target:{value:"那第二个呢？"}});
     fireEvent.keyDown(textarea,{key:"Enter"});
     await waitFor(()=>expect(screen.getAllByTestId("citation-S1")).toHaveLength(2));

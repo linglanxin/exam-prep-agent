@@ -10,6 +10,8 @@ DIST_OUT = ROOT / "dist" / "local_agent"
 BUILD_DIR = ROOT / "build"
 
 HIDDEN_IMPORTS = [
+    "jieba",
+    "jieba.analyse",
     "uvicorn.logging",
     "uvicorn.loops",
     "uvicorn.loops.auto",
@@ -55,6 +57,8 @@ def ensure_venv() -> Path:
 
 def build() -> None:
     python_bin = ensure_venv()
+    mcp_path = ROOT / "dist" / "study_mcp.exe"
+    mcp_path.unlink(missing_ok=True)
     if DIST_OUT.exists():
         shutil.rmtree(DIST_OUT)
     if BUILD_DIR.exists():
@@ -109,6 +113,8 @@ def build() -> None:
          "--distpath", str(ROOT / "dist"), "study_mcp.py"])
 
     exe_path = DIST_OUT / "local_agent.exe"
+    if not mcp_path.is_file() or not mcp_path.stat().st_size:
+        raise FileNotFoundError(f"Expected MCP executable not found: {mcp_path}")
     if not exe_path.exists():
         raise FileNotFoundError(f"Expected sidecar executable not found: {exe_path}")
     print(f"[build_sidecar] Built sidecar successfully: {exe_path}", flush=True)

@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field
 
 from app.core.errors import AppError
+from app.db.library import detach_conflicting_restore
 from app.core.local_auth import verify_local_request
 
 router = APIRouter(prefix="/local", dependencies=[Depends(verify_local_request)])
@@ -229,6 +230,7 @@ def organize(data: Organize, request: Request):
             elif data.action=="favorite":
                 db.execute("UPDATE library_items SET favorite=? WHERE material_id=?", (int(not data.remove),mid))
             else:
+                detach_conflicting_restore(db, mid)
                 db.execute("UPDATE library_items SET trashed=0 WHERE material_id=?", (mid,))
     return {"updated":len(ids)}
 
@@ -311,11 +313,16 @@ def suggestions(material_id: str, request: Request):
     with store._lock:
         sample=" ".join(x[0] for x in store._conn.execute(
             "SELECT content FROM knowledge_chunks WHERE material_id=? ORDER BY rowid LIMIT 3",(material_id,)))
-        terms=concepts((m["display_name"] or m["filename"]).rsplit(".",1)[0])
+        terms=concepts(m["display_name"] or m["filename"].rsplit(".",1)[0])
         candidates=store._conn.execute("""SELECT material_id,filename,display_name,tags_json FROM active_materials
                                           WHERE material_id<>? ORDER BY material_id""",(material_id,)).fetchall()
-    import jieba.analyse
-    tags=list(dict.fromkeys(terms+jieba.analyse.extract_tags(sample[:2000],topK=6)))
+    try:
+        import jieba.analyse
+    except ImportError:
+        keywords = []
+    else:
+        keywords = jieba.analyse.extract_tags(sample[:2000],topK=6)
+    tags=list(dict.fromkeys(terms+keywords))
     tags=[t for t in tags if 2<=len(t)<=24 and not t.isdecimal()][:8]
     links=[]
     for mid,filename,title,labels in candidates:

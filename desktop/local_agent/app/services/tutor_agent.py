@@ -2,8 +2,11 @@ import base64
 from io import BytesIO
 from PIL import Image, ImageOps
 import re
+
 from urllib.parse import urlsplit
 from typing import Any
+
+import httpx
 
 from app.core.config import Settings
 from app.core.errors import AppError
@@ -63,6 +66,10 @@ def _format_sources_context(sources: list[dict[str, Any]]) -> str:
         for s in sources
     ]
     return "\n".join(lines)
+
+
+def public_sources(sources: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [{k: v for k, v in item.items() if k != "_evidence"} for item in sources]
 
 
 class TutorAgent:
@@ -152,12 +159,10 @@ class TutorAgent:
                 if url.scheme in ("http","https") and url.hostname and not url.username:
                     results.append({k: entry[k][:1800] for k in ("title","url","snippet")})
             return results[:6], "verified" if results else "empty"
+        except httpx.TransportError:
+            return [], "unavailable"
         except Exception:
             return [], "failed"
-
-    @staticmethod
-    def _public(sources):
-        return [{k:v for k,v in item.items() if k != "_evidence"} for item in sources]
 
     def chat(
         self,
@@ -202,7 +207,7 @@ class TutorAgent:
         sources, score, prompt, retrieval = self._context(subject_id, query, chapter_id, context)
         handler = self._handle_concept if mode == "concept" else self._handle_solve_problem
         result = handler(subject, prompt, sources, score, images, query, context.get("allow_web", False))
-        result["sources"] = self._public(result["sources"])
+        result["sources"] = public_sources(result["sources"])
         result["retrieval"] = retrieval
         return result
 
@@ -239,7 +244,8 @@ class TutorAgent:
         web_sources, status = self._search(terms, allow_web)
         if not web_sources:
             message = {"unsupported": NO_WEB_SEARCH_MESSAGE, "declined": "本轮未授权联网，请扩大资料范围。",
-                       "empty": "联网没有返回有效来源，请补充资料。", "failed": "联网检索失败，请稍后重试。"}[status]
+                       "empty": "联网没有返回有效来源，请补充资料。", "failed": "联网检索失败，未完成核实，请稍后重试。",
+                       "unavailable": "当前网络无法访问中文维基百科，未完成核实。请补充本地资料或稍后重试。"}[status]
             return {"answer_md": message, "web_status": status, "badge": "web_search_unavailable",
                     "top_score": round(top_score, 4), "sources": [], "web_sources": [],
                     "warning_banner": NO_WEB_SEARCH_BANNER if status == "unsupported" else "本地证据不足，未完成联网核实"}
@@ -333,7 +339,8 @@ class TutorAgent:
             "answer_md": answer_md,
             "badge": "model_derived", "web_status": status,
             "top_score": round(top_score, 4),
-            "warning_banner": None,
+            "warning_banner": ("中文维基百科暂时不可达或检索失败，以下推导未经联网核实。"
+                               if status in ("unavailable","failed") else None),
             "sources": sources,
             "web_sources": [],
         }
@@ -359,7 +366,7 @@ class TutorAgent:
                   "引用仅使用给定的 [S1] 等编号，不得编造文件名和页码。"
                   + instruction + "\n" + _format_sources_context(sources) + "\n" + question)
         return {"prompt": prompt, "answer_md": "", "badge": "model_derived" if derived else "local_slides",
-                "top_score": score, "warning_banner": None, "sources": self._public(sources),
+                "top_score": score, "warning_banner": None, "sources": public_sources(sources),
                 "web_sources": [], "retrieval": retrieval}
 
     def build_prompt_pack(
@@ -399,5 +406,5 @@ class TutorAgent:
         return {
             "prompt_text": "\n\n".join(prompt_sections),
             "retrieval": retrieval,
-            "sources": self._public(sources),
+            "sources": public_sources(sources),
         }
