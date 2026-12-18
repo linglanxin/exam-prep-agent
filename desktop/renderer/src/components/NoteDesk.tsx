@@ -163,8 +163,13 @@ export function NoteDesk({notes:n,active,page}:{notes:ReturnType<typeof useNotes
     const seq=++request.current;
     setFinding(true);
     try {
-      const {hits}=await api.searchLibrary(term,active.subject_id);
-      if (seq!==request.current) return;
+      const hits=[];
+      for (;;) {
+        const result=await api.searchLibrary(term,active.subject_id,hits.length);
+        if (seq!==request.current) return;
+        hits.push(...result.hits);
+        if (!result.hits.length || hits.length>=result.total || result.total===undefined) break;
+      }
       const found:{file:MaterialItem;snippet:string}[]=[];
       for (const hit of hits) {
         const file=n.files.find(m=>m.material_id===hit.material_id);

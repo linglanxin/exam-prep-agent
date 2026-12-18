@@ -6,6 +6,7 @@ from typing import Any
 from app.core.config import Settings
 from app.core.errors import AppError
 from app.db.local_store import LocalStore
+from app.db.lexical import refers_to_excerpt
 from app.services.embedding_client import EmbeddingClient
 from app.services.llm_router import LLMRouter
 
@@ -103,13 +104,27 @@ class TutorAgent:
                 q_vec = self.embedding_client.embed_texts([query], cloud_auth_token=token)[0]
             except (AppError, TimeoutError, ValueError, IndexError, OSError, KeyError, TypeError):
                 pass
+        excerpt = "".join(selection.split())
+        direct = excerpt if len(excerpt) >= 2 and refers_to_excerpt(query) else ""
         hits = self.store.search_chunks_hybrid(subject_id, query, q_vec, chapter_id=chapter_id,
-                                               materials=materials, page=page)
+                                               materials=materials, page=page, excerpt=direct)
+        history = context.get("history", [])
+        # Resolve a short anaphoric question against a previous question only.
+        # Re-run retrieval in the CURRENT scope; never trust an answer as evidence.
+        if history and (not hits or hits[0]["score"] < CONCEPT_HIT_THRESHOLD) and re.fullmatch(
+            r"(?:那|那么|然后)?(?:第[一二三四五六七八九十0-9]+[步个条点]|为什么|然后|接下来|继续|具体呢|再详细点|能举个例子)(?:呢|吗)?[？?。]*",
+            query.strip()
+        ):
+            previous = history[-1]["question"]
+            prior_hits = self.store.search_chunks_hybrid(subject_id, previous, None, chapter_id=chapter_id,
+                                                         materials=materials, page=page, excerpt=excerpt if len(excerpt) >= 2 and refers_to_excerpt(previous) else "")
+            if prior_hits and prior_hits[0]["score"] >= CONCEPT_HIT_THRESHOLD:
+                hits = prior_hits
+                q_vec = None
         top_score = float(hits[0]["score"]) if hits else 0.0
         if selection:
             # A user quote is context, never an artificial relevance boost.
-            hits.sort(key=lambda h: selection not in h["content"])
-        history = context.get("history", [])
+            hits.sort(key=lambda h: excerpt not in "".join(h["content"].split()))
         parts = []
         if history:
             parts.append("近期对话（仅供理解追问，旧引用编号无效）")

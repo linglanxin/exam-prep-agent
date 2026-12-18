@@ -142,17 +142,19 @@ def update(store, sid: str, ids: list[str], changes: dict) -> int:
     return count
 
 
-def search(store, query: str, sid: str | None) -> list[dict]:
+def search(store, query: str, sid: str | None, offset: int = 0, limit: int = 80, pages: bool = False) -> dict:
     text = query.strip().casefold()
     if not text:
         raise AppError(400, "INVALID_REQUEST", "请输入关键词")
     terms = [t for t in re.split(r"什么是|有哪些|是什么|如何|请解释|[的了呢？?，,\s]+", text) if len(t) >= 2]
     hits = {}
+    metadata = {}
+    body_matches = set()
     with store._lock:
         rows = store._conn.execute("""SELECT m.subject_id,m.material_id,m.filename,m.display_name,
             m.tags_json,m.folder,k.preview_page_no,k.content
             FROM active_materials m LEFT JOIN knowledge_chunks k USING(material_id)
-            WHERE (? IS NULL OR m.subject_id=?) ORDER BY m.created_at DESC, k.preview_page_no""", (sid, sid))
+            WHERE (? IS NULL OR m.subject_id=?) ORDER BY m.created_at DESC, m.material_id, k.preview_page_no, k.rowid""", (sid, sid))
         for course, mid, filename, title, tags, folder, page, body in rows:
             meta = " ".join([filename, title or "", folder, *json.loads(tags)]).casefold()
             content = (body or "").casefold()
@@ -161,8 +163,17 @@ def search(store, query: str, sid: str | None) -> list[dict]:
             if not score and terms and all(t in meta or t in content for t in terms):
                 score = 1
                 pos = max(0, content.find(terms[0]))
-            if score > hits.get(mid, (0,))[0]:
+            if not score:
+                continue
+            body_hit = pos >= 0 and (text in content or any(t in content for t in terms))
+            if body_hit:
+                body_matches.add(mid)
+            target = metadata if pages and not body_hit else hits
+            key = (mid, page) if pages and body_hit else mid
+            if score > target.get(key, (0,))[0]:
                 begin = max(0, pos - 36)
-                hits[mid] = (score, dict(subject_id=course, material_id=mid, filename=title or filename,
+                target[key] = (score, dict(subject_id=course, material_id=mid, filename=title or filename,
                                          preview_page_no=page or 1, snippet=(body or "")[begin:begin + 120]))
-    return [hit for _, hit in sorted(hits.values(), key=lambda pair: -pair[0])[:80]]
+    hits.update((mid, value) for mid, value in metadata.items() if mid not in body_matches)
+    ranked = sorted(hits.values(), key=lambda pair: -pair[0])
+    return {"total": len(ranked), "hits": [hit for _, hit in ranked[offset:offset + limit]]}

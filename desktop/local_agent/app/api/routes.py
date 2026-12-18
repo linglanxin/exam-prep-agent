@@ -4,7 +4,7 @@ from typing import Any
 
 from typing import Literal
 
-from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, Request, UploadFile
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, Request, UploadFile, Query
 from fastapi.responses import JSONResponse, StreamingResponse
 from app.services.tutor_stream import stream_events
 from pydantic import BaseModel, Field
@@ -374,8 +374,10 @@ def patch_library(subject_id: str, payload: LibraryPatch, request: Request) -> d
 
 
 @router.get("/library/search")
-def search_library(q: str, request: Request, subject_id: str | None = None) -> dict:
-    return {"hits": library.search(request.app.state.store, q, subject_id)}
+def search_library(q: str, request: Request, subject_id: str | None = None,
+                   offset: int = Query(0, ge=0), limit: int = Query(80, ge=1, le=80),
+                   pages: bool = False) -> dict:
+    return library.search(request.app.state.store, q, subject_id, offset, limit, pages)
 
 
 @router.patch("/materials/{material_id}")

@@ -31,14 +31,22 @@ function resolve(kind:Kind, file:MaterialItem|null, page:number, quote:string, f
   return {label:label+" · 第 "+page+" 页"+(selection?" · 选区":""),materials,page,selection};
 }
 
-export function historyFor(messages:Message[], scope:ReadingScope) {
+function sameScope(a:ReadingScope | undefined, b:ReadingScope) {
+  if (!a || a.chapter_id !== b.chapter_id) return false;
+  if (!a.materials || !b.materials) return a.materials === b.materials;
+  return a.materials.length === b.materials.length && a.materials.every(m =>
+    b.materials!.some(n => n.material_id === m.material_id && n.revision_id === m.revision_id));
+}
+
+export function historyFor(messages:Message[], scope:ReadingScope, through?:string) {
   const history=[];
   for(let i=1;i<messages.length;i++) {
     const a=messages[i], q=messages[i-1];
     if(!q.hadImage && q.role==="user" && a.role==="assistant" && a.status==="done" && a.badge!=="web_search_unavailable"
-      && JSON.stringify(q.reading)===JSON.stringify(scope)) {
+      && sameScope(q.reading,scope)) {
       history.push({question:q.content.slice(0,500),answer:a.content.slice(0,900)});
     }
+    if (a.id === through) break;
   }
   return history.slice(-6);
 }

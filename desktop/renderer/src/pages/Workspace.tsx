@@ -258,6 +258,8 @@ export function Workspace({ subject, offlineMode, llmSettings, initialJump, onJu
   const tutor=useCodex?codexTutor:apiTutor;
   const {setMessages}=tutor;
   const messages=tutor.current.messages;
+  const [follow,setFollow]=useState<{id:string;question:string;scope:ReadingScope}>();
+  const requestScope=follow?.scope ?? tutor.reading;
   const [partial,setPartial]=useState("");
   const [sending, setSending] = useState(false);
   const [packPreview, setPackPreview] = useState<string | null>(null);
@@ -721,6 +723,7 @@ export function Workspace({ subject, offlineMode, llmSettings, initialJump, onJu
   const canOnlineChat = !offlineMode && (useCodex?codexReady:!!llmSettings?.has_api_key);
   const packSequence=useRef(0);
   function resetConversation() {
+    setFollow(undefined);
     packSequence.current++;
     fileSequence.current++;setAttachment("");
     setQuery(""); setPackPreview(null); setActiveCitationRefId(null); setErrorBanner(null);
@@ -747,7 +750,7 @@ export function Workspace({ subject, offlineMode, llmSettings, initialJump, onJu
   }
   function buildRequest(text:string,reading:ReadingScope,mode:typeof chatMode) {
     const {label,...context}=reading;
-    return {mode,query:text,...context,history:historyFor(messages,reading)};
+    return {mode,query:text,...context,history:historyFor(messages,reading,follow?.id)};
   }
   function checkScope(reading:ReadingScope|null):reading is ReadingScope {
     if(!reading) { setErrorBanner("请先选择有效的资料范围。");return false; }
@@ -760,6 +763,7 @@ export function Workspace({ subject, offlineMode, llmSettings, initialJump, onJu
     tutor.controller.current=controller;
     const id=crypto.randomUUID();
     const request=buildRequest(text,reading,mode);
+    setFollow(undefined);
     const terms=mode==="concept"?[subject.book_title,subject.name,text].filter(Boolean).join(" "):
       subject.name+" "+text+" 题解 site:csdn.net OR site:cnblogs.com";
     const allow_web=!useCodex && llmSettings?.supports_web_search && window.confirm("本地证据不足时，允许联网搜索以下内容吗？取消将禁用本轮联网。\n"+terms);
@@ -800,18 +804,18 @@ export function Workspace({ subject, offlineMode, llmSettings, initialJump, onJu
   }
   function handleSendChat(e:FormEvent) {
     e.preventDefault();
-    if(!canOnlineChat || sending || tutor.controller.current || !query.trim() || !checkScope(tutor.reading)) return;
-    void send(query.trim(),tutor.reading,chatMode,attachment||undefined);
+    if(!canOnlineChat || sending || tutor.controller.current || !query.trim() || !checkScope(requestScope)) return;
+    void send(query.trim(),requestScope,chatMode,attachment||undefined);
     fileSequence.current++;setAttachment("");
     setQuery("");
   }
   async function handleCopyPromptPack() {
     if(!query.trim()) {setErrorBanner("请先填写问题。");return;}
-    if(!checkScope(tutor.reading)) return;
+    if(!checkScope(requestScope)) return;
     const seq=++packSequence.current;
     setErrorBanner(null);
     try {
-      const request={...buildRequest(query.trim(),tutor.reading,chatMode),local_only:useCodex || offlineMode || !llmSettings?.has_api_key};
+      const request={...buildRequest(query.trim(),requestScope,chatMode),local_only:useCodex || offlineMode || !llmSettings?.has_api_key};
       const res=await api.promptPack(subject.subject_id,request);
       if(packSequence.current!==seq) return;
       setPackPreview(res.prompt_text);
@@ -1450,8 +1454,8 @@ export function Workspace({ subject, offlineMode, llmSettings, initialJump, onJu
                   <option disabled={!codexReady} value="codex">Codex CLI · ChatGPT 额度</option>
                 </select>
               </div>}
-              <TutorControls t={tutor} busy={sending} reset={resetConversation}
-                model={useCodex?"Codex · 仅文字":llmSettings?.has_api_key ? llmSettings.provider+" · "+llmSettings.reasoning_model : "模式 B · 无 Key"} />
+              {!follow && <TutorControls t={tutor} busy={sending} reset={resetConversation}
+                model={useCodex?"Codex · 仅文字":llmSettings?.has_api_key ? llmSettings.provider+" · "+llmSettings.reasoning_model : "模式 B · 无 Key"} />}
             </div>
           </div>
         </div>
@@ -1523,8 +1527,16 @@ export function Workspace({ subject, offlineMode, llmSettings, initialJump, onJu
 
                   <div className="flex gap-3 text-xs text-ink-500">
                     {msg.content && <button onClick={()=>void navigator.clipboard.writeText(msg.content)}>复制</button>}
-                    <button onClick={()=>queryInput.current?.focus()}>追问</button>
-                    <button disabled={sending || !canOnlineChat} onClick={()=>{
+                    {msg.status==="done" && msg.badge!=="web_search_unavailable" && !messages[index-1]?.hadImage &&
+                      <button disabled={sending} onClick={()=>{
+                        const prior=messages[index-1];
+                        if(prior?.reading) {
+                          setFollow({id:msg.id,question:prior.content,scope:prior.reading});
+                          setPackPreview(null);
+                          queryInput.current?.focus();
+                        }
+                      }}>追问</button>}
+                    <button disabled={sending || !!follow || !canOnlineChat} onClick={()=>{
                       const prior=messages[index-1];
                       if(prior?.hadImage) {setErrorBanner("请重新附加原截图后提问。");return;}
                       if(prior?.reading && prior.mode && window.confirm("将按原范围重新发送，可能重复计费。继续吗？"))
@@ -1628,6 +1640,10 @@ export function Workspace({ subject, offlineMode, llmSettings, initialJump, onJu
               <img className="max-h-24 max-w-full object-contain" src={attachment} alt="待发送截图"/>
               <button type="button" onClick={()=>setAttachment("")}>移除</button>
             </div>}
+            {follow && <div className="flex items-center gap-2 rounded-lg bg-clay-50 p-2 text-xs">
+              <span className="min-w-0 flex-1 truncate" title={follow.question}>追问「{follow.question}」 · {follow.scope.label}</span>
+              <button className="btn-secondary btn-sm" onClick={()=>{setFollow(undefined);setPackPreview(null);}}>取消追问</button>
+            </div>}
             <textarea
               ref={queryInput}
               rows={3}
@@ -1672,7 +1688,7 @@ export function Workspace({ subject, offlineMode, llmSettings, initialJump, onJu
               <button
                 type="submit"
                 data-testid="chat-send-btn"
-                disabled={!canOnlineChat || sending || !query.trim() || !tutor.reading}
+                disabled={!canOnlineChat || sending || !query.trim() || !requestScope}
                 className="btn-primary btn-sm !h-8 !px-3.5 !text-xs"
               >
                 <ArrowUp className="h-3.5 w-3.5" />

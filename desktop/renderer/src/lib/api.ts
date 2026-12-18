@@ -326,10 +326,10 @@ export const api = {
     localRequest<import("./reading").Annotation>(`/local/materials/${mid}/annotations`, {method:"POST", body: JSON.stringify(data)}),
   removeAnnotation: (mid: string, id: string, params: string) =>
     localRequest(`/local/materials/${mid}/annotations/${id}?${params}`, {method:"DELETE"}),
-  searchLibrary: (query: string, subjectId?: string) => {
-    const params = new URLSearchParams({ q: query });
+  searchLibrary: (query: string, subjectId?: string, offset = 0, pages = false) => {
+    const params = new URLSearchParams({ q: query, offset: String(offset), pages: String(pages) });
     if (subjectId) params.set("subject_id", subjectId);
-    return localRequest<{ hits: LibraryHit[] }>(`/local/library/search?${params}`);
+    return localRequest<{ hits: LibraryHit[]; total: number }>(`/local/library/search?${params}`);
   },
   listTrash: (subjectId: string) =>
     localRequest<{ materials: MaterialItem[] }>(`/local/subjects/${subjectId}/materials?trashed=true`),

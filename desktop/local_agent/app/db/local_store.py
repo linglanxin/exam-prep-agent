@@ -700,8 +700,11 @@ class LocalStore:
         chapter_id: str | None = None,
         materials: list[dict] | None = None,
         page: int | None = None,
+        excerpt: str = "",
     ) -> list[dict[str, Any]]:
         """Hybrid subject-scoped retrieval combining sqlite-vec cosine similarity and FTS5/lexical match."""
+        from app.db.lexical import concepts
+        keywords = concepts(query_text)
         scores: dict[str, float] = {}
         records: dict[str, dict[str, Any]] = {}
 
@@ -776,6 +779,21 @@ class LocalStore:
                     scores[cid] = min(1.0, scores.get(cid, 0.0) + 0.30)
                     records.setdefault(cid, dict(r))
 
+            # Require every significant term in the same scoped chunk. SQLite's
+            # default FTS tokenizer cannot find a term inside a Chinese sentence.
+            if keywords:
+                clause = " AND ".join("instr(lower(kc.content), ?) > 0" for _ in keywords)
+                for row in self._conn.execute(f"""
+                    SELECT kc.chunk_id,kc.material_id,kc.chapter_id,kc.preview_page_no,
+                           kc.content,m.filename,m.revision_id
+                    FROM knowledge_chunks kc JOIN active_materials m USING(material_id)
+                    WHERE {where} AND {clause}
+                    ORDER BY instr(lower(kc.content), ?) = 0, kc.rowid LIMIT ?
+                """, (*params, *keywords, "".join(keywords), top_k)):
+                    cid = row["chunk_id"]
+                    scores[cid] = max(scores.get(cid, 0.0), 0.55)
+                    records.setdefault(cid, dict(row))
+
             # Include page context even when lexical ranking misses, without increasing confidence.
             if page is not None:
                 for row in self._conn.execute(f"""
@@ -783,9 +801,15 @@ class LocalStore:
                            m.filename,m.revision_id
                     FROM knowledge_chunks kc JOIN active_materials m USING(material_id)
                     WHERE {where} ORDER BY kc.rowid LIMIT ?
-                """, (*params, top_k)):
-                    records.setdefault(row["chunk_id"], dict(row))
-                    scores.setdefault(row["chunk_id"], 0.0)
+                """, (*params, -1 if excerpt else top_k)):
+                    cid = row["chunk_id"]
+                    if excerpt and excerpt in "".join(row["content"].split()):
+                        records[cid] = dict(row)
+                        scores[cid] = max(0.55, scores.get(cid, 0.0))
+                        break
+                    if len(records) < top_k:
+                        records.setdefault(cid, dict(row))
+                        scores.setdefault(cid, 0.0)
 
         ranked = sorted(scores.items(), key=lambda kv: kv[1], reverse=True)[:top_k]
         results: list[dict[str, Any]] = []

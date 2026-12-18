@@ -167,6 +167,19 @@ describe("Verification Gate 4 — Desktop Frontend Automated Suite", () => {
     expect(strips[1].className).not.toContain("border-clay-400");
 
     await waitFor(() => expect(screen.getByTestId("pdf-current-page")).toHaveTextContent("14"));
+    fireEvent.change(textarea, {target:{value:"接着呢？"}});
+    fireEvent.keyDown(textarea,{key:"Enter"});
+    await waitFor(()=>expect(screen.getAllByTestId("citation-S1")).toHaveLength(3));
+    const requests=()=>fetchMock.mock.calls.filter(([url])=>String(url).endsWith("/chat/stream"))
+      .map(call=>JSON.parse(String(call[1]?.body)));
+    expect(requests()[2].page).toBe(14);
+    expect(requests()[2].history).toHaveLength(2);
+    fireEvent.click(screen.getAllByText("追问")[0]);
+    fireEvent.change(textarea, {target:{value:"举个例子"}});
+    fireEvent.keyDown(textarea,{key:"Enter"});
+    await waitFor(()=>expect(requests()).toHaveLength(4));
+    expect(requests()[3].page).toBe(1);
+    expect(requests()[3].history).toHaveLength(1);
   });
 
   it("isolates Codex history and does not fall back to the configured API",async()=>{

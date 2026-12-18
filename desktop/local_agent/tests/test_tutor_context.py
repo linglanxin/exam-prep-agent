@@ -106,3 +106,40 @@ def test_client_context_never_calls_a_provider(tmp_path):
         assert res["sources"][0]["revision_id"] == version and res["badge"] == "model_derived"
         assert "_evidence" not in str(res)
         assert client.post(url,json=dict(req,materials=[])).status_code == 400
+
+
+def test_local_chinese_excerpt_followup_and_search_pages(tmp_path):
+    def forbidden(*args):
+        raise AssertionError("unexpected external call")
+
+    app = create_app(settings=Settings(data_dir=tmp_path, local_api_token=LOCAL_TOKEN), allow_com=False,
+                     embed_fn=forbidden, llm_reasoning_fn=forbidden, web_search_fn=forbidden)
+    with TestClient(app, headers=HEADERS) as client:
+        sid, mid = _setup_subject_with_slides(client, HEADERS, tmp_path)
+        store = app.state.store
+        text = "银行家算法，是一种避免死锁的算法。"
+        chunks = [dict(content="无关内容", preview_page_no=15) for _ in range(8)]
+        chunks.append(dict(content=text, preview_page_no=15))
+        chunks.extend(dict(content="全库检索", preview_page_no=n) for n in range(1, 85))
+        store.insert_chunks(subject_id=sid, material_id=mid, chapter_id=None, chunks=chunks, embeddings=None)
+        scope = dict(page=15, materials=[dict(material_id=mid, revision_id=store.get_material(mid)["revision_id"])])
+        def ask(query, **kwargs):
+            return client.post(f"/local/subjects/{sid}/client-context",
+                               json={**scope, "query": query, **kwargs}).json()
+        for query in ["什么是银行家算法？", "银行家算法", "避免死锁", text]:
+            assert ask(query)["badge"] == "local_slides"
+        result = ask("解释一下这段话", selection="银行家 算法，是一种避免死锁的算法。")
+        assert result["prompt"] and result["sources"][0]["snippet"] == text
+        assert not ask("解释一下这段话", selection="不存在的原文")["prompt"]
+        assert not ask("解释一下这段话", selection=text, page=14)["prompt"]
+        assert not ask("什么是量子纠缠？", selection=text)["prompt"]
+        history = [dict(question="什么是银行家算法？", answer="旧答案")]
+        assert ask("那第二步呢？", history=history)["prompt"]
+        assert not ask("那第二步呢？", history=history, page=14)["prompt"]
+        url = "/local/library/search"
+        params = dict(q="全库检索", subject_id=sid, pages=True)
+        first = client.get(url, params=params).json()
+        second = client.get(url, params={**params, "offset":80}).json()
+        assert first["total"] == 84 and len(first["hits"]) == 80
+        assert [h["preview_page_no"] for h in second["hits"]] == [81,82,83,84]
+        assert client.get(url, params={**params, "pages":False}).json()["total"] == 1
