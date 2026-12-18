@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { X } from "lucide-react";
 import type { SubjectItem } from "@/lib/types";
 import type { Exam } from "@/lib/exams";
-import { parseExams, preview, decodeExamFile, type Candidate } from "@/lib/examParser";
+import { examLimits, parseExams, preview, decodeExamFile, type Candidate } from "@/lib/examParser";
 
 interface Props {
   subjects: SubjectItem[];
@@ -23,9 +23,9 @@ export default function ExamImport({ subjects, offline, save, close }: Props) {
   const portal = window.desktopBridge?.examPortal;
   useEffect(() => {
     const el = modal.current!;
-    el.showModal();
+    if (!el.open) el.showModal();
     return () => {
-      el.close();
+      if (el.open) el.close();
       void portal?.("close").catch(() => {});
     };
   }, [portal]);
@@ -51,9 +51,9 @@ export default function ExamImport({ subjects, offline, save, close }: Props) {
     (row) =>
       !row.exam_at ||
       !row.title.trim() ||
-      row.title.length > 160 ||
-      row.location.length > 240 ||
-      row.note.length > 500,
+      row.title.length > examLimits.title ||
+      row.location.length > examLimits.location ||
+      row.note.length > examLimits.note,
   );
   return (
     <dialog
@@ -114,9 +114,15 @@ export default function ExamImport({ subjects, offline, save, close }: Props) {
                   disabled={!opened || busy}
                   onClick={() =>
                     void run(async () => {
+                      const fields = await portal("extract").catch((error) => {
+                        if (/教务窗口已关闭|请先打开教务系统/.test(String(error))) setOpened(false);
+                        throw error;
+                      });
+                      if (!fields?.length) {
+                        throw Error("本页未找到考试记录。请回到教务窗口，进入考试信息查询页并点击查询后再次提取。");
+                      }
+                      setRows(preview(fields, subjects));
                       setOpened(false);
-                      const fields = await portal("extract");
-                      setRows(preview(fields || [], subjects));
                     })
                   }
                 >
@@ -200,6 +206,7 @@ export default function ExamImport({ subjects, offline, save, close }: Props) {
                       <td key={key} className="p-1">
                         <input
                           aria-label={key + "-" + i}
+                          maxLength={examLimits[key]}
                           className="input min-w-24 !px-2 !text-xs"
                           type={key === "exam_at" ? "datetime-local" : "text"}
                           value={row[key]}

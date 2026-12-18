@@ -86,3 +86,34 @@ export function examRows(root: ParentNode | null, matrix?: string[][]): ExamFiel
   }
   return result;
 }
+
+const pad = (value: number) => String(value).padStart(2, "0");
+export function localMinute(date: Date) {
+  return (
+    date.getFullYear() +
+    "-" +
+    pad(date.getMonth() + 1) +
+    "-" +
+    pad(date.getDate()) +
+    "T" +
+    pad(date.getHours()) +
+    ":" +
+    pad(date.getMinutes())
+  );
+}
+
+// Validate in the main process before discarding the login, and again for offline previews.
+export function examStart(row: ExamFields) {
+  const title = (row.title || row.name || "").trim();
+  const text = [row.date, row.time].join(" ").normalize("NFKC");
+  const date = text.match(/(\d{4})\s*[年./-]\s*(\d{1,2})\s*[月./-]\s*(\d{1,2})日?/);
+  const times = Array.from(
+    text.matchAll(/(\d{1,2})\s*:\s*(\d{2})(?::\d{2})?/g),
+    (m) => m[1].padStart(2, "0") + ":" + m[2],
+  );
+  if (!title || !date || !times.length) return null;
+  const at = [date[1], date[2].padStart(2, "0"), date[3].padStart(2, "0")].join("-") + "T" + times[0];
+  const value = new Date(at);
+  if (!Number.isFinite(value.getTime()) || localMinute(value) !== at) return null;
+  return { title, at, times, value };
+}

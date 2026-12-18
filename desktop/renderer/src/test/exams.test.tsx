@@ -159,3 +159,51 @@ it("adds an offline exam and closes the popover on outside click", async () => {
   fireEvent.pointerDown(document.body);
   expect(screen.queryByText("期末考试日程")).toBeNull();
 });
+
+it("clips imported fields after composing notes and preserves Unicode boundaries", () => {
+  const row = {
+    title: "课".repeat(161),
+    location: "楼".repeat(241),
+    name: "期末",
+    seat: "02",
+    time: "2027-01-10(10:10-12:00)",
+    note: "注".repeat(500),
+  };
+  const [item] = preview([row], subjects, now);
+  expect(item.title).toHaveLength(160);
+  expect(item.location).toHaveLength(240);
+  expect(item.note).toHaveLength(500);
+  expect(item.note).toMatch(/^10:10-12:00 · 期末 · 座位 02 · 注/);
+  const title = "课".repeat(159);
+  expect(preview([{ ...row, title: title + "📚" }], [], now)[0].title).toBe(title);
+});
+
+it("allows retry without reopening the school portal and applies input limits", async () => {
+  const proto = HTMLDialogElement.prototype;
+  const old = [proto.showModal, proto.close] as const;
+  proto.showModal = function () { this.open = true; };
+  proto.close = vi.fn();
+  const portal = vi.fn().mockResolvedValue(undefined).mockResolvedValueOnce(undefined).mockResolvedValueOnce([])
+    .mockResolvedValueOnce([{ title: "课".repeat(161), time: "2099-01-10 10:10", note: "注".repeat(501) }]);
+  vi.stubGlobal("desktopBridge", { examPortal: portal });
+  try {
+    render(<ExamImport save={vi.fn()} close={vi.fn()} offline={false} subjects={subjects} />);
+    fireEvent.change(screen.getByLabelText("教务网址"), { target: { value: "https://portal.invalid/" } });
+    fireEvent.click(screen.getByText("打开临时窗口"));
+    const extract = screen.getByText("提取本页考试时间");
+    await waitFor(() => expect(extract).toBeEnabled());
+    fireEvent.click(extract);
+    expect(await screen.findByRole("alert")).toHaveTextContent("再次提取");
+    expect(extract).toBeEnabled();
+    fireEvent.click(extract);
+    expect(await screen.findByText("确认导入 1 项")).toBeEnabled();
+    expect(portal.mock.calls.map(([op]) => op)).toEqual(["open", "extract", "extract"]);
+    for (const [key, limit] of Object.entries({ title: 160, exam_at: 16, location: 240, note: 500 })) {
+      expect(screen.getByLabelText(key + "-0")).toHaveAttribute("maxlength", String(limit));
+    }
+  } finally {
+    cleanup();
+    vi.unstubAllGlobals();
+    [proto.showModal, proto.close] = old;
+  }
+});

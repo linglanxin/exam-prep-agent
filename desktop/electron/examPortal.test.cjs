@@ -61,7 +61,9 @@ test("temporary window has a unique partition, rejects foreign senders and clear
             {
               executeJavaScript: async () => {
                 reads++;
-                return [];
+                if (reads === 1) return [];
+                if (reads === 2) return [{ title: "合成课程", time: "待定" }];
+                return [{ title: "合成课程", time: "2027-01-10(10:10-12:00)" }];
               },
             },
           ],
@@ -119,8 +121,15 @@ test("temporary window has a unique partition, rejects foreign senders and clear
     },
   });
   assert.ok(blocked);
-  await handler(event, "extract");
-  assert.ok(win.dead && clears === 1 && reads === 1);
+  await t.test("empty extraction preserves the login until a successful retry", async () => {
+    assert.deepEqual(await handler(event, "extract"), []);
+    assert.deepEqual(await handler(event, "extract"), []);
+    assert.ok(!win.isDestroyed() && clears === 0);
+    assert.equal((await handler(event, "extract"))[0].title, "合成课程");
+    assert.equal(profiles.length, 1);
+    assert.ok(win.dead && clears === 1 && reads === 3);
+    await assert.rejects(handler(event, "extract"), /请先打开教务系统/);
+  });
   await handler(event, "open", "https://portal.invalid");
   reset();
   assert.equal(clears, 2);

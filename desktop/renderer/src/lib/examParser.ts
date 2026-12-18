@@ -1,13 +1,20 @@
 import Papa from "papaparse";
 import ICAL from "ical.js";
-import { examRows, type ExamFields } from "../../../electron/examTable";
-import { localMinute, type Exam } from "./exams";
+import { examRows, examStart, localMinute, type ExamFields } from "../../../electron/examTable";
+import type { Exam } from "./exams";
 import type { SubjectItem } from "./types";
 
 export interface Candidate extends Exam {
   checked: boolean;
   past: boolean;
 }
+export const examLimits = { title: 160, exam_at: 16, location: 240, note: 500 } as const;
+
+function clip(text: string, limit: number) {
+  // Keep a UTF-16 boundary cut from leaving an unpaired surrogate in the JSON request.
+  return text.slice(0, limit).replace(/[\uD800-\uDBFF]$/, "");
+}
+
 const sizeLimit = 5 * 1024 * 1024;
 const normalize = (s: string) =>
   s
@@ -30,17 +37,9 @@ export function preview(fields: ExamFields[], subjects: SubjectItem[], now = Dat
   if (fields.length > 500) throw Error("一次最多导入 500 条考试");
   const result: Candidate[] = [];
   for (const row of fields) {
-    const title = (row.title || row.name || "").trim();
-    const text = [row.date, row.time].join(" ").normalize("NFKC");
-    const date = text.match(/(\d{4})\s*[年./-]\s*(\d{1,2})\s*[月./-]\s*(\d{1,2})日?/);
-    const times = Array.from(
-      text.matchAll(/(\d{1,2})\s*:\s*(\d{2})(?::\d{2})?/g),
-      (m) => m[1].padStart(2, "0") + ":" + m[2],
-    );
-    if (!title || !date || !times.length) continue;
-    const at = [date[1], date[2].padStart(2, "0"), date[3].padStart(2, "0")].join("-") + "T" + times[0];
-    const value = new Date(at);
-    if (!Number.isFinite(value.getTime()) || localMinute(value) !== at) continue;
+    const parsed = examStart(row);
+    if (!parsed) continue;
+    const { title, at, times, value } = parsed;
     const note = [
       times.length > 1 ? times.slice(0, 2).join("-") : "",
       row.name !== title ? row.name : "",
@@ -51,10 +50,10 @@ export function preview(fields: ExamFields[], subjects: SubjectItem[], now = Dat
       .join(" · ");
     const past = value.getTime() <= now;
     result.push({
-      title,
+      title: clip(title, examLimits.title),
       exam_at: at,
-      location: row.location?.trim() || "",
-      note,
+      location: clip(row.location?.trim() || "", examLimits.location),
+      note: clip(note, examLimits.note),
       subject_id: matchCourse(title, subjects),
       checked: !past,
       past,

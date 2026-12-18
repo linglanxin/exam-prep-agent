@@ -651,5 +651,5 @@ Missing or out-of-scope IDs return 404 NOT_FOUND. Unknown courses and single-wri
 Electron IPC `exam:portal` accepts only the main window's main frame. Operations are `open` (HTTP(S) URL),
 `extract` (current page, including frames, up to 500 candidates), and `close`. Only candidate fields
 `title, date, time, location, seat, name, note` are returned. The temporary session has no application preload.
-Extraction closes the window. Local imports and portal extraction require preview confirmation before writing.
+Only extraction with a valid title and local start time closes the window. Empty results keep the temporary session for retry until the user closes the window or import dialog, signs out, or quits. Local imports and portal extraction require preview confirmation before writing.
 No schedules are included in cloud, AI, quiz or MCP payloads.

@@ -1,6 +1,6 @@
 import { app, BrowserWindow, ipcMain, session, type WebFrameMain } from "electron";
 import { randomUUID } from "node:crypto";
-import { examRows, type ExamFields } from "./examTable";
+import { examRows, examStart, type ExamFields } from "./examTable";
 
 export function portalUrl(value: unknown): string {
   if (typeof value !== "string" || !/^https?:\/\//i.test(value.trim()))
@@ -36,7 +36,7 @@ export async function collectFrames(main: Pick<WebFrameMain, "framesInSubtree">)
         const item: ExamFields = {};
         for (const key of ["title", "name", "time", "date", "location", "seat", "note"] as const)
           if (typeof row[key] === "string") item[key] = row[key].slice(0, 500);
-        if ((item.title || item.name) && (item.time || item.date)) result.push(item);
+        if (examStart(item)) result.push(item);
         if (result.length > 500) throw new RangeError();
       }
     } catch (error) {
@@ -74,13 +74,10 @@ export function installExamPortal(owner: () => BrowserWindow | null) {
     if (op === "extract") {
       const win = current;
       if (!win || win.isDestroyed()) throw Error("请先打开教务系统");
-      try {
-        const rows = await collectFrames(win.webContents.mainFrame);
-        if (current !== win) throw Error("教务窗口已关闭");
-        return rows;
-      } finally {
-        if (current === win) close();
-      }
+      const rows = await collectFrames(win.webContents.mainFrame);
+      if (current !== win || win.isDestroyed()) throw Error("教务窗口已关闭");
+      if (rows.length) close();
+      return rows;
     }
     if (op !== "open") throw Error("操作不可用");
     const target = portalUrl(value);
