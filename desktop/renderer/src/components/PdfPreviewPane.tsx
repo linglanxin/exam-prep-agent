@@ -11,7 +11,7 @@ import {
   ZoomOut,
 } from "lucide-react";
 import { KeyboardEvent, MouseEvent as ReactMouseEvent, useCallback, useEffect, useRef, useState } from "react";
-import {ContinuousPdf} from "./ContinuousPdf";
+import {ContinuousPdf,zoomFraction} from "./ContinuousPdf";
 import { PageOverlay, PdfTools, usePdfTools } from "./PdfTools";
 import { readPreference, savePreference } from "@/lib/reading";
 import { fetchLocalBinary, getRuntimeConfig } from "@/lib/api";
@@ -495,7 +495,7 @@ export function PdfPreviewPane({
           const leaf=leaves.find(item=>item.getBoundingClientRect().bottom>=e.clientY) ?? leaves.at(-1);
           if(leaf){
             const box=leaf.getBoundingClientRect();
-            zoomAnchor.current={page:leaf.dataset.readerPage!,fraction:(e.clientY-box.top)/box.height,
+            zoomAnchor.current={page:leaf.dataset.readerPage!,fraction:zoomFraction(e.clientY,box),
               y:mouseY,x:mouseX,horizontal:relX,vertical:relY};
             setZoom(prev=>clampZoom(prev+delta));
             return;

@@ -1,3 +1,4 @@
+import {selectionPage} from "@/components/ContinuousPdf";
 import {useStudyDialog} from "@/components/studyDialog";
 import {historyFor, TutorControls, useTutorControls, type ReadingScope, type Message} from "@/components/TutorControls";
 import {streamChat} from "@/lib/api";
@@ -1390,7 +1391,7 @@ export function Workspace({ subject, offlineMode, llmSettings, initialJump, onJu
           const sel=window.getSelection();
           if(sel && !sel.isCollapsed && sel.anchorNode && sel.focusNode && e.currentTarget.contains(sel.anchorNode) &&
             e.currentTarget.contains(sel.focusNode)) {
-              const leaf=sel.anchorNode.parentElement?.closest("[data-reader-page]");
+              const leaf=selectionPage(sel);
               if(leaf && !leaf.contains(sel.focusNode)) {setErrorBanner("请在同一页内选择原文");return;}
               if(leaf && Number(leaf.getAttribute("data-reader-page"))!==previewPage) {
                 setPreviewPage(Number(leaf.getAttribute("data-reader-page")));

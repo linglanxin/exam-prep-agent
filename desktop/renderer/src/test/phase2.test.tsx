@@ -1,6 +1,6 @@
 import {it,expect,vi,afterEach} from "vitest";
 import {render,waitFor,cleanup} from "@testing-library/react";
-import {ContinuousPdf} from "@/components/ContinuousPdf";
+import {ContinuousPdf,zoomFraction} from "@/components/ContinuousPdf";
 import {PageOverlay} from "@/components/PdfTools";
 import {exportVault} from "@/lib/exportVault";
 import {unzipSync,strFromU8} from "fflate";
@@ -20,7 +20,12 @@ vi.mock("pdfjs-dist",()=>({TextLayer:class {
 }}));
 afterEach(()=>{cleanup();vi.restoreAllMocks();vi.unstubAllGlobals();});
 
-it("selection and zoom preserve scroll, repeated citation forces page alignment",()=>{
+it("keeps a finite zoom anchor while the page has zero height",()=>{
+  expect(zoomFraction(50,{top:50,height:0})).toBe(0);
+  expect(zoomFraction(100,{top:50,height:100})).toBe(0.5);
+});
+
+it.each(["text","element"])("selection and zoom preserve scroll, citation aligns (%s)",kind=>{
   const viewport=document.createElement("div");
   document.body.append(viewport);
   viewport.innerHTML='<div data-reader-page="2">selection</div>';
@@ -29,7 +34,7 @@ it("selection and zoom preserve scroll, repeated citation forces page alignment"
   const view=render(<ContinuousPdf {...props}/>);
   mocks.list.scrollToIndex.mockClear();
   const range=document.createRange();
-  range.selectNodeContents(viewport.firstChild!.firstChild!);
+  range.selectNodeContents(kind==="element"?viewport.firstChild!:viewport.firstChild!.firstChild!);
   window.getSelection()!.addRange(range);
   view.rerender(<ContinuousPdf {...props} page={2}/>);
   view.rerender(<ContinuousPdf {...props} page={2} zoom={1.5}/>);

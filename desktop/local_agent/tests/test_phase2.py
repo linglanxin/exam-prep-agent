@@ -131,3 +131,46 @@ def test_ocr_reuses_pdf_and_loop(tmp_path,monkeypatch):
     pages=parser_classifier._extract_pdf_pages_text(pdf,None)
     assert [p["text"] for p in pages]==["扫描"]*3
     assert len(opens)==len(set(loops))==1
+
+
+def test_reference_comparisons_reject_generic_hits_and_rank_specific_titles():
+    def search(query, rows):
+        def reply(request):
+            return httpx.Response(200, json={"query":{"search":[
+                {"title":title,"snippet":snippet} for title,snippet in rows]}})
+        return [r["title"].split(" · ")[0] for r in reference_search.wikipedia(
+            None, query, transport=httpx.MockTransport(reply))]
+
+    assert search("在操作系统中详细对比一下进程和线程的概念与区别", [
+        ("操作系统","操作系统的概念与特点，可从多个角度对比其区别。"),
+        ("进程","进程与线程的区别，资源分配与调度的单位不同。"),
+        ("线程","操作系统中线程与进程的调度方式以及资源分配。")
+    ]) == ["线程","进程"]
+    assert search("请对比红黑树和AVL树的区别", [
+        ("红黑树","红黑树是一种能够保持平衡的二叉搜索树。"),
+        ("AVL树","AVL树是一种高度平衡的二叉搜索树。")
+    ]) == ["红黑树","AVL树"]
+
+
+def test_markdown_io_unlocked_and_revalidated(tmp_path, monkeypatch):
+    from app.api import external
+    client, _, headers = _create_test_client(tmp_path)
+    with client:
+        store = client.app.state.store
+        sid = store.create_subject("资料")["subject_id"]
+        mid = upload(client, headers, sid, "原件.md", ("示例"*30000).encode(), local_only="true")["material_ids"][0]
+        rev = store.get_material(mid)["revision_id"]
+        def read():
+            return client.post("/local/external/read",headers=headers,json=dict(subject_id=sid,
+                versions={mid:rev},tool="read_page",arguments=dict(material_id=mid,revision_id=rev,page=1)))
+        result = read().json()
+        assert result["truncated"] and result["text"] == "示例"*2000
+        original = external.markdown_text
+        def revoke(*args):
+            assert not store._lock._is_owned()
+            text = original(*args)
+            with store._lock, store._conn as db:
+                db.execute("UPDATE library_items SET trashed=1 WHERE material_id=?", (mid,))
+            return text
+        monkeypatch.setattr(external, "markdown_text", revoke)
+        assert read().status_code == 403

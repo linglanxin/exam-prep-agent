@@ -3,6 +3,15 @@ import {useVirtualizer} from "@tanstack/react-virtual";
 import type {PDFDocumentProxy} from "pdfjs-dist";
 import {PageOverlay,type RenderedPage,type usePdfTools} from "./PdfTools";
 
+export function zoomFraction(clientY:number, box:Pick<DOMRect,"top"|"height">) {
+  return (clientY-box.top)/Math.max(1,box.height);
+}
+
+export function selectionPage(selection:Selection|null) {
+  const node=selection?.anchorNode;
+  return (node instanceof Element ? node : node?.parentElement)?.closest("[data-reader-page]");
+}
+
 interface Book {
   doc:PDFDocumentProxy;
   width:number;
@@ -68,7 +77,7 @@ export function ContinuousPdf({scroll,go,...book}:Book & {
     const explicit=lastJump.current!==book.jumpKey;
     lastJump.current=book.jumpKey;
     const selection=window.getSelection();
-    const leaf=selection?.anchorNode?.parentElement?.closest("[data-reader-page]");
+    const leaf=selectionPage(selection);
     const selected=leaf && scroll.current?.contains(leaf) && !selection?.isCollapsed &&
       leaf.getAttribute("data-reader-page")===String(page);
     if(explicit || (page!==reported.current && !selected)) list.scrollToIndex(page-1,{align:"start"});
@@ -92,7 +101,7 @@ export function ContinuousPdf({scroll,go,...book}:Book & {
         release();
       }
       const selection=window.getSelection();
-      const leaf=selection?.anchorNode?.parentElement?.closest("[data-reader-page]");
+      const leaf=selectionPage(selection);
       if(leaf && el.contains(leaf) && !selection?.isCollapsed){
         const bounds=leaf.getBoundingClientRect(), viewport=el.getBoundingClientRect();
         if(bounds.bottom>viewport.top && bounds.top<viewport.bottom) return;

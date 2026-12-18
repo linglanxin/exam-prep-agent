@@ -1,6 +1,6 @@
 import {execFile, spawn,type ChildProcess} from "node:child_process";
 
-import {mkdir,mkdtemp, rmdir} from "node:fs/promises";
+import {mkdir, mkdtemp, rm} from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
@@ -103,6 +103,10 @@ export async function promptCodex(bin:string, text:string, signal:AbortSignal) {
       let stopped=false;
       const stop=()=>{if(!stopped){stopped=true;stopTree(child);}};
       const timer=setTimeout(stop,90000);
+      const cleanup=()=>{
+        clearTimeout(timer);
+        signal.removeEventListener("abort",stop);
+      };
       signal.addEventListener("abort",stop,{once:true});
       child.stdout.setEncoding("utf8");
       child.stderr.setEncoding("utf8");
@@ -127,9 +131,12 @@ export async function promptCodex(bin:string, text:string, signal:AbortSignal) {
           } catch {invalid=true;stop();return;}
         }
       });
-      child.on("error",()=>reject(Error("无法启动 Codex")));
-      child.on("close",code=>{
-        clearTimeout(timer);signal.removeEventListener("abort",stop);
+      child.once("error",()=>{
+        cleanup();
+        reject(Error("无法启动 Codex"));
+      });
+      child.once("close",code=>{
+        cleanup();
         if(!stopped && !invalid && !signal.aborted && code===0 && done && answer?.trim()) resolve(answer.trim());
         else reject(Error(signal.aborted?"已停止":invalid?"工具隔离校验失败":/quota|usage limit|rate limit|429/i.test(error)?
           "Codex 额度不足或限流":/401|login|authentication/i.test(error)?"请在官方 Codex CLI 重新登录":
@@ -139,6 +146,9 @@ export async function promptCodex(bin:string, text:string, signal:AbortSignal) {
       child.stdin.end(text,"utf8");
     });
   } finally {
-    await rmdir(cwd).catch(()=>{});
+    const temp=path.resolve(os.tmpdir());
+    if(path.dirname(path.resolve(cwd))===temp && path.basename(cwd).startsWith("study-turn-")){
+      await rm(cwd,{recursive:true,force:true,maxRetries:3});
+    }
   }
 }

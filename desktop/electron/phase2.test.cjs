@@ -109,3 +109,30 @@ test("unsigned PATH candidate requires a signed AppX fallback", {skip:process.pl
   await assert.rejects(adapter.inspectCodex(),/fixture complete/);
   assert.equal(checked,true);
 });
+
+test("spawn error without close releases timer, abort listener and nonempty turn directory",async t=>{
+  const {EventEmitter,getEventListeners}=require("node:events");
+  const {PassThrough}=require("node:stream");
+  const controller=new AbortController();
+  let cwd, timer;
+  const set=global.setTimeout;
+  t.mock.method(global,"setTimeout",(fn,ms,...args)=>{
+    const handle=set(fn,ms,...args);
+    if(ms===90000) timer=handle;
+    return handle;
+  });
+  const clear=t.mock.method(global,"clearTimeout");
+  t.mock.method(cp,"spawn",(_bin,_args,options)=>{
+    cwd=options.cwd;
+    require("node:fs").writeFileSync(path.join(cwd,"temporary"),"fixture");
+    const child=Object.assign(new EventEmitter(),{
+      stdin:new PassThrough(),stdout:new PassThrough(),stderr:new PassThrough()
+    });
+    queueMicrotask(()=>child.emit("error",Error("ENOENT")));
+    return child;
+  });
+  await assert.rejects(adapter.promptCodex("fixture","",controller.signal),/无法启动/);
+  assert.ok(timer && clear.mock.calls.some(call=>call.arguments[0]===timer));
+  assert.equal(getEventListeners(controller.signal,"abort").length,0);
+  await assert.rejects(fs.stat(cwd),{code:"ENOENT"});
+});
