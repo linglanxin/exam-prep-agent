@@ -57,7 +57,17 @@ def _relations(db: sqlite3.Connection) -> None:
         PRIMARY KEY(reader,a,b), CHECK(a<b))""")
 
 
-STEPS = (_initial, install, _reading, _notes, _conversations, _shelves, _relations)
+def _exams(db: sqlite3.Connection) -> None:
+    db.execute("""CREATE TABLE exam_schedules(
+        exam_id TEXT PRIMARY KEY, reader TEXT NOT NULL,
+        subject_id TEXT REFERENCES subjects(subject_id) ON DELETE SET NULL,
+        title TEXT NOT NULL, exam_at TEXT NOT NULL, location TEXT NOT NULL DEFAULT '',
+        note TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+        UNIQUE(reader,title,exam_at))""")
+    db.execute("CREATE INDEX exam_calendar ON exam_schedules(reader,exam_at)")
+
+
+STEPS = (_initial, install, _reading, _notes, _conversations, _shelves, _relations, _exams)
 
 
 def prepare(root: Path, db: sqlite3.Connection) -> tuple[int, str | None]:

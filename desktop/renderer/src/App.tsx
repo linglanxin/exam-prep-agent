@@ -9,6 +9,7 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import { useEffect, useState } from "react";
+import { ExamClock, useCalendar } from "./components/ExamClock";
 import { StudyMark } from "./components/StudyMark";
 import { ApiKeyBanner } from "./components/ApiKeyBanner";
 import { OfflineBanner } from "./components/OfflineBanner";
@@ -27,6 +28,7 @@ type NavPage = "subjects" | "workspace" | "quiz" | "videos" | "settings" | "admi
 export function App() {
   const [booting, setBooting] = useState(true);
   const [session, setSession] = useState<DesktopSession | null>(null);
+  const calendar=useCalendar(session?.user.user_id);
   const [offlineMode, setOfflineMode] = useState(false);
   const [page, setPage] = useState<NavPage>("subjects");
   const [jump, setJump] = useState<{ material_id: string; preview_page_no: number }>();
@@ -107,7 +109,7 @@ export function App() {
   const userInitial = (session.user.email || "U").trim().charAt(0).toUpperCase();
 
   const navTabBase =
-    "relative inline-flex h-[56px] items-center gap-1.5 px-3 text-[13.5px] whitespace-nowrap transition duration-150 ease-soft disabled:cursor-not-allowed disabled:opacity-40";
+    "relative inline-flex h-[56px] items-center gap-1.5 px-1.5 xl:px-3 text-[13.5px] whitespace-nowrap transition duration-150 ease-soft disabled:cursor-not-allowed disabled:opacity-40";
 
   return (
     <div className="flex h-screen flex-col overflow-hidden bg-canvas">
@@ -214,12 +216,15 @@ export function App() {
         </div>
 
         <div className="flex shrink-0 items-center gap-2.5">
+          <ExamClock key={session.user.user_id} reader={session.user.user_id} {...calendar} offline={offlineMode}
+            subject={["workspace","quiz","videos"].includes(page)?activeSubject:null}
+            open={sub=>{setJump(undefined);setActiveSubject(sub);setPage("workspace");}}/>
           {activeSubject && (
             <button
               type="button"
               onClick={() => setPage("workspace")}
               title={`当前学科：${activeSubject.name}`}
-              className="hidden max-w-[180px] items-center gap-1.5 rounded-full border border-clay-200 bg-clay-50 px-2.5 py-1 text-xs font-medium text-clay-700 transition hover:border-clay-300 hover:bg-clay-100/70 xl:inline-flex"
+              className="hidden max-w-[180px] items-center gap-1.5 rounded-full border border-clay-200 bg-clay-50 px-2.5 py-1 text-xs font-medium text-clay-700 transition hover:border-clay-300 hover:bg-clay-100/70 2xl:inline-flex"
             >
               <BookOpen className="h-3.5 w-3.5 shrink-0 text-clay-500" />
               <span className="truncate">{activeSubject.name}</span>
@@ -260,7 +265,7 @@ export function App() {
 
       <main className="min-h-0 flex-1 overflow-auto">
         {page === "subjects" && (
-          <Subjects reader={session.user.user_id}
+          <Subjects reader={session.user.user_id} exams={calendar.rows} now={calendar.now}
             offlineMode={offlineMode}
             onSelectSubject={(sub, hit) => {
               setJump(hit);

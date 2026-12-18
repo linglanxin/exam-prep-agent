@@ -1,3 +1,4 @@
+import {installExamPortal} from "./examPortal";
 import {installScan} from "./folderScan";
 import {installConnections} from "./connections";
 import { app, BrowserWindow, ipcMain, Menu, protocol, safeStorage, session, shell } from "electron";
@@ -63,6 +64,7 @@ let sidecarProcess: ChildProcess | null = null;
 let sidecarLogFd: number | null = null;
 let mainWindow: BrowserWindow | null = null;
 const resetScan=installScan(()=>mainWindow);
+let closeExamPortal=()=>{};
 let resetConnections=()=>{};
 
 function getSidecarLogPath(): string {
@@ -374,9 +376,10 @@ function createMainWindow(): void {
     void mainWindow.loadFile(rendererIndex);
   }
 
-  mainWindow.webContents.on("did-start-navigation", (_e,_url,inPlace,main)=>{if(main&&!inPlace){resetConnections();resetScan();}});
-  mainWindow.webContents.on("render-process-gone",()=>resetConnections());
+  mainWindow.webContents.on("did-start-navigation", (_e,_url,inPlace,main)=>{if(main&&!inPlace){closeExamPortal();resetConnections();resetScan();}});
+  mainWindow.webContents.on("render-process-gone",()=>{closeExamPortal();resetConnections();});
   mainWindow.on("closed", () => {
+    closeExamPortal();
     resetScan();
     resetConnections();
     mainWindow = null;
@@ -435,6 +438,7 @@ ipcMain.handle("session:save", (_event, session: Omit<CachedSession, "cachedAt">
 ipcMain.handle("session:load", () => loadSessionCache());
 
 ipcMain.handle("session:clear", () => {
+  closeExamPortal();
   resetScan();
   resetConnections();
   clearSessionCache();
@@ -442,6 +446,7 @@ ipcMain.handle("session:clear", () => {
 });
 
 void app.whenReady().then(async () => {
+  closeExamPortal=installExamPortal(()=>mainWindow);
   resetConnections=installConnections(()=>mainWindow,()=>{
     const cached=loadSessionCache();
     if(cached && Date.parse(cached.expiresAt)>Date.now()) return cached.user.user_id;

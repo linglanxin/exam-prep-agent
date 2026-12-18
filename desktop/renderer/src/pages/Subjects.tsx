@@ -5,7 +5,11 @@ import {Shelf} from "@/components/Shelf";
 import { LibrarySearch } from "@/components/LibrarySearch";
 import type { LibraryHit, SubjectItem } from "@/lib/types";
 
+import {countdown,nextExam,type Schedule} from "@/lib/exams";
+
 interface SubjectsProps {
+  exams?:Schedule[];
+  now?:number;
   reader:string;
   offlineMode: boolean;
   onSelectSubject: (subject: SubjectItem, hit?: LibraryHit) => void;
@@ -15,7 +19,7 @@ type CreateTab = "manual" | "isbn" | "scan" | "toc_photo";
 
 const COVER_COLORS = ["bg-clay-700", "bg-[#96522F]", "bg-[#455977]", "bg-[#626C3F]", "bg-[#76455C]"];
 
-export function Subjects({ reader, offlineMode, onSelectSubject }: SubjectsProps) {
+export function Subjects({ exams=[],now=Date.now(),reader, offlineMode, onSelectSubject }: SubjectsProps) {
   const [browsing,setBrowsing]=useState(false);
   const [subjects, setSubjects] = useState<SubjectItem[]>([]);
   const [term, setTerm] = useState("");
@@ -210,6 +214,7 @@ export function Subjects({ reader, offlineMode, onSelectSubject }: SubjectsProps
       ) : (
         <div className={browsing?"hidden":"grid grid-cols-12 gap-4"}>
           {filtered.map((sub) => {
+            const exam=nextExam(exams.filter(row=>row.subject_id===sub.subject_id),now).current;
             const cover = COVER_COLORS[Array.from(sub.name).reduce((n, c) => n + c.charCodeAt(0), 0) % COVER_COLORS.length];
             return (
               <article key={sub.subject_id} className="card card-hover group col-span-12 min-w-0 p-5 md:col-span-6">
@@ -223,6 +228,9 @@ export function Subjects({ reader, offlineMode, onSelectSubject }: SubjectsProps
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center justify-between gap-3">
                     <h3 className="truncate text-lg font-semibold group-hover:text-clay-600" title={sub.name}>{sub.name}</h3>
+                    {exam && <span className="ml-auto shrink-0 rounded-full bg-ochre-50 px-2 py-1 text-xs tabular-nums text-ochre-700">
+                      {exam.exam_at.slice(5,10).replace("-","/")} 考 · {countdown(exam.exam_at,now).label}
+                    </span>}
                     <ArrowUpRight size={18} className="shrink-0 text-ink-400 group-hover:text-clay-600" />
                   </div>
                   <p className="mt-1 truncate text-[13px] text-ink-500">{sub.book_title || "未关联参考教材"}</p>

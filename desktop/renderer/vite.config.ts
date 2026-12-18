@@ -63,6 +63,9 @@ function pdfjsStaticAssetsPlugin(): Plugin {
 
 export default defineConfig({
   base: "./",
+  server: {
+    fs: { allow: [__dirname, path.resolve(__dirname, "../electron/examTable.ts")] },
+  },
   plugins: [react(), pdfjsStaticAssetsPlugin()],
   resolve: {
     alias: {

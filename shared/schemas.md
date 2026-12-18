@@ -628,3 +628,28 @@ GET /local/library/relations?reader=... returns edges with source,target,manual 
 
 ### Local study assistance
 POST /local/materials/{material_id}/local-ocr accepts revision_id and page. Reads the stored preview via Windows OCR and returns text and added (new local chunks). Does not modify the original or call a remote service. GET /local/materials/{material_id}/suggestions returns category, tags and related [{material_id, common}]. Suggestions use local heuristics and jieba TF-IDF. Applying suggestions uses existing write endpoints. These routes are not MCP tools.
+
+### Local exam schedules (schema v8)
+
+All routes use `verify_local_request` (local token and origin rules), without cloud credentials or an LLM key.
+`reader` is the desktop user ID (1–160 characters), a local partition key, not a separate authentication mechanism.
+An exam input contains `title` (trimmed, 1–160), `exam_at` (valid local wall time, `YYYY-MM-DDTHH:mm`, no offset),
+optional `subject_id` (existing course or null), `location` (default empty, up to 240) and `note` (default empty, up to 500).
+Stored rows also include `exam_id`, `reader`, `created_at` and `updated_at`. Deleting a subject clears its association.
+
+| Method and path | Input | Result |
+| --- | --- | --- |
+| GET /local/exams?reader=… | — | `{exams: Row[]}` ordered by exam_at then title |
+| POST /local/exams | Exam input plus reader | Row |
+| POST /local/exams/batch | `{reader, exams: ExamInput[]}` (1–500) | `{added, skipped}`, atomic, skips duplicate (reader, title, exam_at) |
+| PUT /local/exams/{exam_id} | Full exam input plus reader | Row |
+| DELETE /local/exams/{exam_id}?reader=… | — | `{deleted: true}` |
+
+Missing or out-of-scope IDs return 404 NOT_FOUND. Unknown courses and single-write duplicates return
+400 INVALID_REQUEST. Invalid fields return 422. Migration v8 uses the existing pre-upgrade snapshot.
+
+Electron IPC `exam:portal` accepts only the main window's main frame. Operations are `open` (HTTP(S) URL),
+`extract` (current page, including frames, up to 500 candidates), and `close`. Only candidate fields
+`title, date, time, location, seat, name, note` are returned. The temporary session has no application preload.
+Only extraction with a valid title and local start time closes the window. Empty results keep the temporary session for retry until the user closes the window or import dialog, signs out, or quits. Local imports and portal extraction require preview confirmation before writing.
+No schedules are included in cloud, AI, quiz or MCP payloads.
