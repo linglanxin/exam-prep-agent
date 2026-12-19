@@ -1,7 +1,7 @@
 import { beforeEach, afterEach, expect, it, vi } from "vitest";
 import { render, fireEvent, screen, cleanup, waitFor } from "@testing-library/react";
 import grid from "./grid.fixture.html?raw";
-import { preview, parseExams, decodeExamFile } from "@/lib/examParser";
+import { preview, parseScreenshot, parseExams, decodeExamFile } from "@/lib/examParser";
 import { countdown } from "@/lib/exams";
 import { ExamClock } from "@/components/ExamClock";
 import ExamImport from "@/components/ExamImport";
@@ -206,4 +206,41 @@ it("allows retry without reopening the school portal and applies input limits", 
     vi.unstubAllGlobals();
     [proto.showModal, proto.close] = old;
   }
+});
+
+it("accepts OCR tables and plain lines but never guesses a missing exam date", () => {
+  const rows = parseScreenshot("课程名称\t考试日期\t时间\t地点\t座位号\n合成乙\t2027年1月10日\t10:10-12:00\t模拟楼\t12", subjects, now);
+  expect(rows[0]).toMatchObject({ title: "合成乙", subject_id: "b", location: "模拟楼", note: "10:10-12:00 · 座位 12" });
+  expect(parseScreenshot("合成乙2027-01-10(10:10-12:00)模拟楼", subjects, now)[0].exam_at).toBe("2027-01-10T10:10");
+  expect(() => parseScreenshot("合成乙 01-10 10:10", subjects, now)).toThrow();
+});
+
+it("pastes screenshots offline, allows corrections and requires confirmation before saving", async () => {
+  const proto = HTMLDialogElement.prototype;
+  const old = [proto.showModal, proto.close] as const;
+  proto.showModal = vi.fn();
+  proto.close = vi.fn();
+  vi.spyOn(Date, "now").mockReturnValue(now);
+  const revoke = vi.fn();
+  vi.stubGlobal("URL", Object.assign(class extends URL {}, { createObjectURL: () => "blob:fixture", revokeObjectURL: revoke }));
+  const recognize = vi.spyOn(api, "recognizeExams").mockResolvedValue({ text: "合成乙 时间待定" });
+  const save = vi.fn().mockResolvedValue(undefined);
+  try {
+    render(<ExamImport save={save} close={vi.fn()} offline subjects={subjects} />);
+    const file = new File(["fixture"], "exam.png", { type: "image/png" });
+    fireEvent.paste(screen.getByRole("dialog", { hidden: true }), { clipboardData: { files: [file], getData: () => "" } });
+    expect(await screen.findByLabelText("修正识别文字")).toHaveValue("合成乙 时间待定");
+    expect(recognize).toHaveBeenCalledWith(file);
+    fireEvent.change(screen.getByLabelText("修正识别文字"), { target: {value: "合成乙 2027-01-10 10:10 模拟楼"} });
+    fireEvent.click(screen.getByText("重新预览"));
+    expect(await screen.findByAltText("考试截图原图")).toBeInTheDocument();
+    expect(save).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText("确认导入 1 项"));
+    await waitFor(() => expect(save).toHaveBeenCalledWith([expect.objectContaining({ title:"合成乙", subject_id:"b" })]));
+  } finally {
+    cleanup();
+    vi.unstubAllGlobals();
+    [proto.showModal, proto.close] = old;
+  }
+  expect(revoke).toHaveBeenCalledWith("blob:fixture");
 });

@@ -2,7 +2,7 @@
 
 把一门课的课件、笔记、真题和考试时间放在一起，从阅读原文开始复习。
 
-**本地优先 · 无模型 Key 也能用**　[下载 Windows x64 已发布版](https://github.com/linglanxin/exam-prep-agent/releases) · [v2.0.0 发布说明与验证](docs/v2.0.0发布说明.md)
+**本地优先 · 无模型 Key 也能用**　[下载 Windows x64 已发布版](https://github.com/linglanxin/exam-prep-agent/releases) · [v2.0.1 发布说明与验证](docs/v2.0.1发布说明.md)
 
 ## 学生三步上手
 
@@ -18,6 +18,10 @@
 - **自测**。真题默认隐藏答案，先作答再看解析。登录缓存有效期内（最长 7 天），断网也能阅读、记笔记、管理日程和查看已缓存解析。
 - **看考试时间**。顶部倒计时优先显示当前课，点击日程可回到关联课程。支持手动添加、粘贴表格、导入 HTML、CSV、TSV、ICS 和文本型 XLS。二进制 XLS 请先另存为 CSV。
 - **找补充课程**。从 B 站免费课入口查找系统课、考前突击和知识点微课。
+
+### 用截图导入考试
+
+打开 **考试倒计时 → 导入**，按 Ctrl+V 粘贴截图，或拖入、选择 PNG / JPG 图片（最多 10 MB）。建议只截考试表格，保留表头、课程名、完整年月日和开考时间。Windows 在本机识别，无需联网或模型 Key。请对照原图检查漏行、错字和时间，修改后再确认。识别不完整时可以修正文字，每行填写一场考试，例如「课程甲 2027-01-10 10:10-12:00 教室A」。若提示 OCR 不可用，请检查 Windows 中文语言包。
 
 ### 从教务页导入考试
 
@@ -54,4 +58,4 @@ npm --prefix renderer ci
 npm run dist:win
 ```
 
-输出为 `desktop/release/ExamPrepAgent-Setup-2.0.0-x64.exe`。客户端运行时优先读取 `CLOUD_HELPER_URL`，也可在打包前将服务地址写入 `desktop/electron/dist/cloud-config.local.json` 的 `cloudHelperUrl` 字段。默认连接 `http://127.0.0.1:18090`。请勿提交本地配置或密钥。
+输出为 `desktop/release/ExamPrepAgent-Setup-2.0.1-x64.exe`。客户端运行时优先读取 `CLOUD_HELPER_URL`，也可在打包前将服务地址写入 `desktop/electron/dist/cloud-config.local.json` 的 `cloudHelperUrl` 字段。默认连接 `http://127.0.0.1:18090`。请勿提交本地配置或密钥。

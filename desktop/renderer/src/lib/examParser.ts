@@ -63,6 +63,24 @@ export function preview(fields: ExamFields[], subjects: SubjectItem[], now = Dat
   return result;
 }
 
+// Keep recognized text inert. A screenshot is never interpreted as HTML or a calendar.
+export function parseScreenshot(text: string, subjects: SubjectItem[], now = Date.now()) {
+  const matrix = text.split(/\r?\n/).filter((line) => line.trim()).map((line) => line.split("\t"));
+  const rows = examRows(null, matrix).filter((row) => examStart(row));
+  if (rows.length) return preview(rows, subjects, now);
+  const plain: ExamFields[] = [];
+  for (const cells of matrix) {
+    const line = cells.join(" ").normalize("NFKC").trim().slice(0, 2048);
+    const match = line.match(/^(.+?)\s*(\d{4}[年./-]\d{1,2}[月./-]\d{1,2}日?\s*[(]?\s*\d{1,2}:\d{2}(?:\s*[-~至—.]\s*\d{1,2}:\d{2})?\)?)(.*)$/);
+    if (!match) continue;
+    const title = match[1].replace(/^\d+[.、]?\s+|^课程(?:名称)?[:：]\s*/g, "").trim();
+    const location = match[3].replace(/^\s*(?:考场|地点|教室)[:：]?/, "").trim();
+    if (title && !/^\d+$/.test(title)) plain.push({title, time: match[2], location});
+  }
+  if (!plain.length) throw Error("未识别到完整日程。请在下方修正文字，每行填写课程、完整日期和开考时间。");
+  return preview(plain, subjects, now);
+}
+
 function calendar(text: string): ExamFields[] {
   const calendar = new ICAL.Component(ICAL.parse(text));
   return calendar.getAllSubcomponents("vevent").flatMap((component) => {

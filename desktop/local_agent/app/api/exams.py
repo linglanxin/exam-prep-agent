@@ -3,6 +3,7 @@ import sqlite3
 from datetime import datetime
 from typing import Annotated
 
+from starlette.concurrency import run_in_threadpool
 from fastapi import APIRouter, Depends, Request
 from pydantic_core import PydanticCustomError
 from pydantic import BaseModel, Field, StringConstraints, field_validator
@@ -75,6 +76,18 @@ def create(data: Single, request: Request):
         if row is None:
             duplicate()
         return dict(row)
+
+
+@router.post("/screenshot")
+async def screenshot(request: Request):
+    from app.services.exam_ocr import read_screenshot
+
+    data = bytearray()
+    async for chunk in request.stream():
+        if len(data) + len(chunk) > 10 * 1024 * 1024:
+            raise AppError(413, "FILE_TOO_LARGE", "截图不能超过 10 MB，请裁剪后重试。")
+        data.extend(chunk)
+    return {"text": await run_in_threadpool(read_screenshot, data)}
 
 
 @router.post("/batch")
