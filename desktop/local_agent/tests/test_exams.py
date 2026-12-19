@@ -49,3 +49,51 @@ def test_offline_exams_are_scoped_and_atomic(tmp_path):
         assert rows[0]["exam_at"]==other["exam_at"] and all(not r["subject_id"] for r in rows)
         assert client.delete(url+"?reader=test").is_success
         assert len(client.get(path+"?reader=test").json()["exams"])==1
+
+
+def test_screenshot_local_preview_only(tmp_path, monkeypatch):
+    from io import BytesIO
+    from PIL import Image
+    from app.services import local_ocr
+
+    async def fake(image, *, table):
+        assert table and image.size == (64, 32)
+        return "课程名称\t考试时间\n课程甲\t2027-01-10(10:10-12:00)"
+
+    monkeypatch.setattr(local_ocr, "_read", fake)
+    client, _, headers = _create_test_client(tmp_path)
+    path = "/local/exams/screenshot"
+    with client:
+        assert client.post(path, content=b"x").status_code == 401
+        client.headers.update(headers)
+        assert client.post(path, content=b"invalid").status_code == 400
+        assert client.post(path, content=b"x" * (10 * 1024 * 1024 + 1)).status_code == 413
+        for fmt in ("JPEG", "PNG"):
+            buf = BytesIO()
+            Image.new("RGB", (64, 32)).save(buf, fmt)
+            response = client.post(path, content=buf.getvalue())
+            assert response.status_code == 200 and "课程甲" in response.json()["text"]
+        assert client.get("/local/exams?reader=test").json() == {"exams": []}
+
+        async def missing(*args, **kwargs):
+            raise ImportError()
+
+        monkeypatch.setattr(local_ocr, "_read", missing)
+        assert client.post(path, content=buf.getvalue()).json()["error_code"] == "INVALID_REQUEST"
+
+
+def test_screenshot_reassembles_columns_and_preserves_empty_cells():
+    from types import SimpleNamespace
+    from app.services.exam_ocr import format_words
+
+    def word(text, x, y):
+        return text, SimpleNamespace(x=x, y=y, width=40, height=16)
+
+    text = format_words([
+        word("课程名称", 0, 0), word("线 性 代 数", 0, 30), word("合成乙", 0, 60),
+        word("时间", 120, 0), word("2027 一 01 一 10 （ 10 ： 10 一 12 ： 00 ）", 120, 32),
+        word("2027 · 01 · 12 1 5 ： 40", 120, 60),
+        word("地点", 400, 0), word("模拟楼", 400, 61),
+        word("座位号", 600, 0), word("1 2", 600, 31),
+    ])
+    assert text.splitlines()[1:] == ["线性代数\t2027-01-10(10:10-12:00)\t\t12", "合成乙\t2027-01-12 15:40\t模拟楼\t"]

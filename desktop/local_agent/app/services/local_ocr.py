@@ -8,21 +8,30 @@ from PIL import Image
 _lock = threading.Lock()
 
 
-async def _read(image: Image.Image) -> str:
+async def _read(image: Image.Image, *, table=False) -> str:
     from winrt.windows.media.ocr import OcrEngine
     from winrt.windows.graphics.imaging import SoftwareBitmap, BitmapPixelFormat
     from winrt.windows.security.cryptography import CryptographicBuffer
 
     engine = OcrEngine.try_create_from_user_profile_languages()
     if not engine:
+        if table:
+            raise RuntimeError("OCR unavailable")
         return ""
     pixels = image.convert("L")
     bound = min(OcrEngine.max_image_dimension, 3200)
-    pixels.thumbnail((bound,bound))
+    if table and max(pixels.size) < bound:
+        scale = min(1.7, bound / max(pixels.size))
+        pixels = pixels.resize(tuple(max(1, round(size * scale)) for size in pixels.size), Image.Resampling.BICUBIC)
+    else:
+        pixels.thumbnail((bound,bound))
     data = CryptographicBuffer.create_from_byte_array(pixels.tobytes())
     bitmap = SoftwareBitmap.create_copy_from_buffer(data,BitmapPixelFormat.GRAY8,pixels.width,pixels.height)
     try:
         result = await engine.recognize_async(bitmap)
+        if table:
+            from app.services.exam_ocr import format_words
+            return format_words((word.text, word.bounding_rect) for line in result.lines for word in line.words)
         text = "\n".join(line.text for line in result.lines)
         return re.sub(r"(?<=[\u3400-\u9fff]) +(?=[\u3400-\u9fff])", "", text).strip()
     finally:

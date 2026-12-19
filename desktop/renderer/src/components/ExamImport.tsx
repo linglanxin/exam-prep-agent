@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from "react";
-import { X } from "lucide-react";
+import { ScanLine, X } from "lucide-react";
+import { api } from "@/lib/api";
 import type { SubjectItem } from "@/lib/types";
 import type { Exam } from "@/lib/exams";
-import { examLimits, parseExams, preview, decodeExamFile, type Candidate } from "@/lib/examParser";
+import { examLimits, parseExams, parseScreenshot, preview, decodeExamFile, type Candidate } from "@/lib/examParser";
 
 interface Props {
   subjects: SubjectItem[];
@@ -18,6 +19,17 @@ export default function ExamImport({ subjects, offline, save, close }: Props) {
   const [text, setText] = useState("");
   const [rows, setRows] = useState<Candidate[]>([]);
   const [error, setError] = useState("");
+  const [image, setImage] = useState<File>();
+  const [imageUrl, setImageUrl] = useState("");
+  const [recognized, setRecognized] = useState("");
+  const [scanning, setScanning] = useState(false);
+  const [fromImage, setFromImage] = useState(false);
+  useEffect(() => {
+    if (!image) return;
+    const url = URL.createObjectURL(image);
+    setImageUrl(url);
+    return () => URL.revokeObjectURL(url);
+  }, [image]);
   const [busy, setBusy] = useState(false);
   const [opened, setOpened] = useState(false);
   const portal = window.desktopBridge?.examPortal;
@@ -40,6 +52,29 @@ export default function ExamImport({ subjects, offline, save, close }: Props) {
       setBusy(false);
     }
   }
+  function reviewScreenshot(value: string) {
+    setRows(parseScreenshot(value, subjects));
+    setFromImage(true);
+  }
+  function scan(file: File) {
+    if (busy) return;
+    void run(async () => {
+      if (file.size > 10 * 1024 * 1024) throw Error("截图不能超过 10 MB，请裁剪后重试。");
+      setScanning(true);
+      setImage(undefined);
+      setImageUrl("");
+      setRecognized("");
+      try {
+        const { text } = await api.recognizeExams(file);
+        setImage(file);
+        setRecognized(text);
+        if (!text.trim()) throw Error("没有识别到文字，请截取清晰的考试表格后重试。");
+        reviewScreenshot(text);
+      } finally {
+        setScanning(false);
+      }
+    });
+  }
   function parse(value: string) {
     void run(async () => setRows(parseExams(value, subjects)));
   }
@@ -59,6 +94,15 @@ export default function ExamImport({ subjects, offline, save, close }: Props) {
     <dialog
       ref={modal}
       aria-label="导入考试"
+      onPasteCapture={(event) => {
+        if (rows.length || /<table\b/i.test(event.clipboardData.getData?.("text/html") || "")) return;
+        const file = Array.from(event.clipboardData.files || []).find((item) => item.type.startsWith("image/"));
+        if (file) {
+          event.preventDefault();
+          event.stopPropagation();
+          scan(file);
+        }
+      }}
       onCancel={(e) => {
         e.preventDefault();
         close();
@@ -74,8 +118,40 @@ export default function ExamImport({ subjects, offline, save, close }: Props) {
           <X size={18} />
         </button>
       </div>
+      {error && <p className="mb-2 text-xs text-cinnabar-700" role="alert">{error}</p>}
       {!rows.length ? (
         <div className="space-y-4">
+          <section className="space-y-2 rounded-lg border border-line bg-raised p-3"
+            onDragOver={(event) => event.preventDefault()}
+            onDrop={(event) => {
+              event.preventDefault();
+              const file = event.dataTransfer.files[0];
+              if (file) scan(file);
+            }}>
+            <div className="flex items-center gap-2">
+              <ScanLine size={17} className="text-clay-600" />
+              <strong className="mr-auto">截图识别</strong>
+              <label className="btn-secondary btn-sm relative cursor-pointer focus-within:ring-2">
+                选择截图
+                <input type="file" accept="image/png,image/jpeg" disabled={busy} aria-label="选择截图"
+                  className="absolute inset-0 w-full cursor-pointer opacity-0"
+                  onChange={(event) => {
+                    const file = event.target.files?.[0];
+                    event.target.value = "";
+                    if (file) scan(file);
+                  }} />
+              </label>
+            </div>
+            <p className="text-xs leading-5 text-ink-600" role="status">
+              {scanning ? "正在本机识别考试日程…" : "按 Ctrl+V 粘贴或拖入 PNG、JPG 截图。请保留表头、课程、完整日期和时间。仅在本机识别。"}
+            </p>
+            {image && <>
+              <textarea className="input min-h-24" aria-label="修正识别文字"
+                value={recognized} onChange={(event) => setRecognized(event.target.value)} />
+              <button type="button" className="btn-secondary btn-sm" disabled={busy}
+                onClick={() => void run(async () => reviewScreenshot(recognized))}>重新预览</button>
+            </>}
+          </section>
           {portal && !offline && (
             <section className="space-y-2 rounded-lg border border-line bg-raised p-3">
               <strong>从教务系统提取</strong>
@@ -141,7 +217,7 @@ export default function ExamImport({ subjects, offline, save, close }: Props) {
               onChange={(e) => setText(e.target.value)}
               onPaste={(e) => {
                 const html = e.clipboardData.getData("text/html");
-                if (/<table\b/i.test(html)) {
+                if (!busy && /<table\b/i.test(html)) {
                   e.preventDefault();
                   setText(e.clipboardData.getData("text/plain"));
                   parse(html);
@@ -179,6 +255,12 @@ export default function ExamImport({ subjects, offline, save, close }: Props) {
           <p className="mb-3 text-xs text-ink-600">
             已识别 {rows.length} 项，默认仅选未开考项。请核对时间、地点和关联课程，重复记录会跳过。
           </p>
+          {fromImage && <div className="mb-3 space-y-2 text-xs text-ochre-700">
+            <p>请对照原图核对课名、日期和时间，留意漏行。可直接修改下表，或返回修正识别文字。</p>
+            {imageUrl && <div className="max-h-[24vh] overflow-auto rounded-lg border border-line">
+              <img src={imageUrl} alt="考试截图原图" className="mx-auto max-w-full" />
+            </div>}
+          </div>}
           <div className="max-h-[54vh] overflow-auto">
             <table className="w-full text-left text-xs">
               <thead className="sticky top-0 bg-sunken">
@@ -247,6 +329,7 @@ export default function ExamImport({ subjects, offline, save, close }: Props) {
               disabled={busy}
               onClick={() => {
                 setRows([]);
+                setFromImage(false);
                 setError("");
               }}
             >
@@ -274,11 +357,6 @@ export default function ExamImport({ subjects, offline, save, close }: Props) {
           </div>
           {invalid && <p role="alert">请检查已选行的课程、时间和字段长度。</p>}
         </>
-      )}
-      {error && (
-        <p className="mt-3 text-xs text-cinnabar-700" role="alert">
-          {error}
-        </p>
       )}
     </dialog>
   );

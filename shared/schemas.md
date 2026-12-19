@@ -641,9 +641,12 @@ Stored rows also include `exam_id`, `reader`, `created_at` and `updated_at`. Del
 | --- | --- | --- |
 | GET /local/exams?reader=… | — | `{exams: Row[]}` ordered by exam_at then title |
 | POST /local/exams | Exam input plus reader | Row |
+| POST /local/exams/screenshot | Raw PNG/JPEG body, up to 10 MiB, 16 MP and 8192 px per side | `{text: string}` with tab-separated cells in visual row order. Local Windows OCR only. No schedule or image is saved. |
 | POST /local/exams/batch | `{reader, exams: ExamInput[]}` (1–500) | `{added, skipped}`, atomic, skips duplicate (reader, title, exam_at) |
 | PUT /local/exams/{exam_id} | Full exam input plus reader | Row |
 | DELETE /local/exams/{exam_id}?reader=… | — | `{deleted: true}` |
+
+Screenshot input exceeding limits returns 413 FILE_TOO_LARGE. Invalid images or unavailable OCR return 400 INVALID_REQUEST. Empty recognition returns empty text for manual correction.
 
 Missing or out-of-scope IDs return 404 NOT_FOUND. Unknown courses and single-write duplicates return
 400 INVALID_REQUEST. Invalid fields return 422. Migration v8 uses the existing pre-upgrade snapshot.

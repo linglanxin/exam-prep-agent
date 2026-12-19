@@ -270,6 +270,9 @@ export const api = {
       method: "PUT",
       body: JSON.stringify(payload),
     }),
+  recognizeExams: (image: File) => localRequest<{text: string}>("/local/exams/screenshot", {
+    method: "POST", body: image, headers: { "Content-Type": image.type || "application/octet-stream" },
+  }),
   exams: (reader:string)=>localRequest<{exams:import("./exams").Schedule[]}>("/local/exams?reader="+encodeURIComponent(reader)),
   saveExam: (reader:string,exam:import("./exams").Exam,id?:string)=>
     localRequest<import("./exams").Schedule>("/local/exams"+(id?"/"+encodeURIComponent(id):""),
