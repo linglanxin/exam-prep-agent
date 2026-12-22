@@ -59,3 +59,7 @@ npm run dist:win
 ```
 
 输出为 `desktop/release/ExamPrepAgent-Setup-2.0.1-x64.exe`。客户端运行时优先读取 `CLOUD_HELPER_URL`，也可在打包前将服务地址写入 `desktop/electron/dist/cloud-config.local.json` 的 `cloudHelperUrl` 字段。默认连接 `http://127.0.0.1:18090`。请勿提交本地配置或密钥。
+
+## License
+
+本项目采用 [MIT + NO CLAUDE License (MITNC-1.0)](./LICENSE)。
