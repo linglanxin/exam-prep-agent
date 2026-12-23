@@ -33,6 +33,7 @@ import type { ChapterItem, CitationSource, QuizQuestion, SubjectItem } from "@/l
 interface QuizProps {
   subject: SubjectItem;
   offlineMode: boolean;
+  onOpenSource?: (source: CitationSource) => void;
   onOpenVideoTopic?: (topic: string) => void;
 }
 
@@ -367,7 +368,7 @@ function AuthenticatedFigure({ path, onZoom }: { path: string; onZoom?: (url: st
   );
 }
 
-export function Quiz({ subject, offlineMode, onOpenVideoTopic }: QuizProps) {
+export function Quiz({ subject, offlineMode, onOpenVideoTopic, onOpenSource }: QuizProps) {
   const [questions, setQuestions] = useState<QuizQuestion[]>([]);
   const [chapters, setChapters] = useState<ChapterItem[]>(subject.chapters || []);
   const [loadingQuestions, setLoadingQuestions] = useState<boolean>(true);
@@ -532,7 +533,7 @@ export function Quiz({ subject, offlineMode, onOpenVideoTopic }: QuizProps) {
               ref: target.reference_answer_md,
               feedback: target.last_feedback_md,
               answerSource: target.answer_source === "ai_generated" ? "ai_generated" : "uploaded",
-              sources: [],
+              sources: target.sources || [],
             },
           }));
         }
@@ -929,12 +930,13 @@ export function Quiz({ subject, offlineMode, onOpenVideoTopic }: QuizProps) {
                   <p className={`mb-1.5 text-[11px] font-medium ${palette.muted}`}>关联本校课件参考：</p>
                   <div className="flex flex-wrap gap-1.5">
                     {explained.sources.map((src) => (
-                      <span
+                      <button type="button" disabled={!onOpenSource} onClick={() => onOpenSource?.(src)}
+                        aria-label={`打开 ${src.filename} 第 ${src.preview_page_no} 页`}
                         key={src.chunk_id}
                         className={`rounded-full px-2.5 py-0.5 text-[11px] ${palette.sourceChip}`}
                       >
                         [{src.ref_id}] {src.filename} P{src.preview_page_no}
-                      </span>
+                      </button>
                     ))}
                   </div>
                 </div>

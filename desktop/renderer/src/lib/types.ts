@@ -163,6 +163,7 @@ export interface QuizQuestion {
   knowledge_tags?: string[];
   answer_source?: "uploaded" | "ai_generated" | null;
   has_cached_answer: boolean;
+  sources?: CitationSource[];
   reference_answer_md: string | null;
   last_feedback_md: string | null;
   mastery_level: "unattempted" | "wrong" | "partial" | "mastered";

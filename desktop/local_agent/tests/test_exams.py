@@ -11,11 +11,12 @@ def test_upgrade_v7_and_restore(tmp_path):
     sid = store.create_subject("合成课程")["subject_id"]
     with store._conn as db:
         db.execute("DROP TABLE exam_schedules")
-        db.execute("DELETE FROM schema_migrations WHERE version=8")
+        db.execute("ALTER TABLE exam_questions DROP COLUMN answer_sources_json")
+        db.execute("DELETE FROM schema_migrations WHERE version>=8")
     store.close()
     store = LocalStore(root)
     assert store.get_subject(sid)
-    assert store._conn.execute("SELECT max(version) FROM schema_migrations").fetchone()[0] == 8
+    assert store._conn.execute("SELECT max(version) FROM schema_migrations").fetchone()[0] == 9
     store.close()
     snapshot, = (root/"rollback").iterdir()
     restore(snapshot, tmp_path/"restored")
@@ -39,6 +40,8 @@ def test_offline_exams_are_scoped_and_atomic(tmp_path):
         assert client.put(url,json=dict(data,reader="b")).status_code == 404
         assert client.delete(url+"?reader=b").status_code == 404
         assert client.post(path,json=dict(data,reader="test",exam_at="2027-02-30T12:00")).status_code == 422
+        assert client.post(path,json=dict(data,reader="test",end_at="2027-01-10T09:30")).status_code == 422
+        assert client.put(url,json=dict(data,reader="test",end_at="2027-01-10T12:00")).json()["end_at"] == "2027-01-10T12:00"
         other = dict(data,exam_at="2026-09-10T09:00")
         assert client.post(path+"/batch",json=dict(reader="test",exams=[other,dict(data,subject_id="missing")])).status_code == 400
         assert client.post(path+"/batch",json=dict(reader="test",exams=[other,data,other])).json()==dict(added=1,skipped=2)
@@ -97,3 +100,18 @@ def test_screenshot_reassembles_columns_and_preserves_empty_cells():
         word("座位号", 600, 0), word("1 2", 600, 31),
     ])
     assert text.splitlines()[1:] == ["线性代数\t2027-01-10(10:10-12:00)\t\t12", "合成乙\t2027-01-12 15:40\t模拟楼\t"]
+
+def test_v8_upgrade_recovers_only_unambiguous_old_end_times(tmp_path):
+    root=tmp_path/"upgrade"
+    store=LocalStore(root)
+    with store._conn as db:
+        db.execute("ALTER TABLE exam_schedules DROP COLUMN end_at")
+        db.execute("ALTER TABLE exam_questions DROP COLUMN answer_sources_json")
+        db.execute("DELETE FROM schema_migrations WHERE version=9")
+        for key,note in [("known","09:00-10:30 · 期末"),("unknown","复习从 09:00-10:30")]:
+            db.execute("INSERT INTO exam_schedules(exam_id,reader,title,exam_at,note,created_at,updated_at) VALUES(?,?,?,?,?,?,?)",
+                       (key,"fixture",key,"2027-01-01T09:00",note,"t","t"))
+    store.close()
+    store=LocalStore(root)
+    assert dict(store._conn.execute("SELECT exam_id,end_at FROM exam_schedules"))=={"known":"2027-01-01T10:30","unknown":None}
+    store.close()

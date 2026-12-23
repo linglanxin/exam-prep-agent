@@ -66,8 +66,8 @@ export function ExamClock({ reader, subject, offline, open, now, rows, refresh, 
   const host = useRef<HTMLDivElement>(null);
   const ask = useStudyDialog();
   const { current, live } = nextExam(rows, now, subject?.subject_id);
-  const timing = current && countdown(current.exam_at, now);
-  const past = rows.filter((r) => countdown(r.exam_at, now).ended);
+  const timing = current && countdown(current.exam_at, now, current.end_at);
+  const past = rows.filter((r) => countdown(r.exam_at, now, r.end_at).ended);
   const focused = current && subject && current.subject_id === subject.subject_id;
   const extra = new Set(
     live
@@ -117,7 +117,7 @@ export function ExamClock({ reader, subject, offline, open, now, rows, refresh, 
     }
   }
   function entry(row: Schedule) {
-    const { label, level } = countdown(row.exam_at, now);
+    const { label, level } = countdown(row.exam_at, now, row.end_at);
     const course = courses.find((s) => s.subject_id === row.subject_id);
     const at = row.exam_at;
     return (
@@ -158,6 +158,7 @@ export function ExamClock({ reader, subject, offline, open, now, rows, refresh, 
                 subject_id: row.subject_id,
                 title: row.title,
                 exam_at: at,
+                end_at: row.end_at,
                 location: row.location,
                 note: row.note,
               });
@@ -271,6 +272,10 @@ export function ExamClock({ reader, subject, offline, open, now, rows, refresh, 
                   />
                 </label>
               ))}
+              <label className="block">结束时间（可选）
+                <input className="input mt-1" type="datetime-local" min={draft.exam_at} value={draft.end_at || ""}
+                  onChange={(e) => setDraft({...draft,end_at:e.target.value || null})} />
+              </label>
               <select
                 aria-label="关联课程"
                 className="input"

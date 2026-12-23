@@ -39,6 +39,7 @@ def safe_extract_zip(
     dest_root = dest_dir.resolve()
     dest_root.mkdir(parents=True, exist_ok=True)
     extracted: list[Path] = []
+    seen_targets: set[str] = set()
     total_written = 0
     file_count = 0
 
@@ -63,6 +64,11 @@ def safe_extract_zip(
                 if not target.is_relative_to(dest_root):
                     raise AppError(400, "UNSAFE_ARCHIVE", f"检测到路径越界 Zip Slip: {info.filename}")
 
+                # On Windows, names which differ only by case refer to the same file.
+                key = target.relative_to(dest_root).as_posix().casefold()
+                if key in seen_targets:
+                    raise AppError(400, "UNSAFE_ARCHIVE", f"ZIP 内有重名文件，请先改名后重试: {info.filename}")
+                seen_targets.add(key)
                 file_count += 1
                 if file_count > max_files:
                     raise AppError(400, "UNSAFE_ARCHIVE", f"压缩包内文件数量超过上限 ({max_files})")

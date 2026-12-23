@@ -2,10 +2,10 @@ import { beforeEach, afterEach, expect, it, vi } from "vitest";
 import { render, fireEvent, screen, cleanup, waitFor } from "@testing-library/react";
 import grid from "./grid.fixture.html?raw";
 import { preview, parseScreenshot, parseExams, decodeExamFile } from "@/lib/examParser";
-import { countdown } from "@/lib/exams";
+import { countdown, nextExam } from "@/lib/exams";
 import { ExamClock } from "@/components/ExamClock";
 import ExamImport from "@/components/ExamImport";
-import { api } from "@/lib/api";
+import { api, streamChat } from "@/lib/api";
 import type { SubjectItem } from "@/lib/types";
 
 const subjects = [
@@ -65,14 +65,14 @@ it("reads standard HTML, split dates, TSV, CSV, text XLS and local ICS", () => {
   expect(() => preview([{ title: "示例", time: "2027-02-30 12:00" }], [])).toThrow();
 });
 
-it("shows urgency and two-hour boundaries", () => {
+it("shows urgency and distinguishes known from unknown end times", () => {
   expect(countdown("2027-01-10T12:00", now).level).toBe("later");
   expect(countdown("2027-01-08T12:00", now).level).toBe("near");
   expect(countdown("2027-01-04T12:00", now).level).toBe("soon");
   expect(countdown("2027-01-02T08:30", now).label).toBe("剩 20 小时 30 分");
   expect(countdown("2027-01-01T12:30", now).label).toBe("今日 12:30");
-  expect(countdown("2027-01-01T11:00", now).label).toBe("考试进行中");
-  expect(countdown("2027-01-01T10:00", now).ended).toBe(true);
+  expect(countdown("2027-01-01T11:00", now).label).toContain("结束时间未知");
+  expect(countdown("2027-01-01T09:00", new Date("2027-01-01T10:45").getTime(), "2027-01-01T10:30").ended).toBe(true);
 });
 
 it("prioritizes current course and opens its linked workspace; escape closes", async () => {
@@ -243,4 +243,36 @@ it("pastes screenshots offline, allows corrections and requires confirmation bef
     [proto.showModal, proto.close] = old;
   }
   expect(revoke).toHaveBeenCalledWith("blob:fixture");
+});
+
+it("keeps OCR rows with ambiguous or missing start times unchecked", () => {
+  const rows = parseScreenshot("课程名称\t考试日期\t时间\n甲\t2027-01-10\t1O:10-12:00\n乙\t2027-01-10\t09:00-10:30\n丙\t\t", subjects, now);
+  expect(rows.map(r => r.checked)).toEqual([false,true,false]);
+  expect(rows[0].exam_at).toBe("");
+  expect(rows[0].reviewText).toContain("1O:10");
+  expect(rows[1].end_at).toBe("2027-01-10T10:30");
+});
+
+it("finishes a split UTF-8 stream with no trailing newline and rejects empty model results", async () => {
+  const payload={request_id:"r",session_id:"s"};
+  const arr=(content:string,suffix="")=>new TextEncoder().encode([
+    {type:"delta",text:"引用"},{type:"result",data:{answer_md:content}},{type:"done"}
+  ].map(e=>JSON.stringify({...payload,...e})).join("\n")+suffix);
+  const run=(body:Uint8Array, cb: (text:string)=>void = ()=>{})=>{
+    const stream = new ReadableStream({start(c){for(const byte of body)c.enqueue(Uint8Array.of(byte));c.close();}});
+    vi.stubGlobal("fetch",vi.fn().mockResolvedValue(new Response(stream)));
+    return streamChat("合成课",payload,new AbortController().signal,cb);
+  };
+  try {
+    const emit=vi.fn();
+    await expect(run(arr("答案"),emit)).resolves.toMatchObject({answer_md:"答案"});
+    expect(emit).toHaveBeenCalledWith("引用");
+    await expect(run(arr("  ","\n"))).rejects.toThrow("未返回正文");
+  } finally { vi.unstubAllGlobals(); }
+});
+
+it("does not let an unknown end hide the next exam on the same day",()=>{
+  const row={subject_id:null,title:"甲",location:"",note:"",exam_at:"2027-01-01T09:00",exam_id:"a"};
+  const future={...row,exam_id:"b",exam_at:"2027-01-01T14:00"};
+  expect(nextExam([row,future],now).current.exam_id).toBe("b");
 });

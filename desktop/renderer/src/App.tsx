@@ -31,11 +31,16 @@ export function App() {
   const calendar=useCalendar(session?.user.user_id);
   const [offlineMode, setOfflineMode] = useState(false);
   const [page, setPage] = useState<NavPage>("subjects");
-  const [jump, setJump] = useState<{ material_id: string; preview_page_no: number }>();
+  const [jump, setJump] = useState<{ material_id: string; preview_page_no: number; revision_id?: string }>();
+  const [quizReturn,setQuizReturn] = useState<string | null>(null);
   const [activeSubject, setActiveSubject] = useState<SubjectItem | null>(null);
   const [llmSettings, setLlmSettings] = useState<LLMSettings | null>(null);
   const [videoLaunchRequest, setVideoLaunchRequest] = useState<VideoLaunchRequest | null>(null);
   const [apiBannerDismissed, setApiBannerDismissed] = useState(false);
+
+  useEffect(()=>{
+    if (page !== "workspace" && page !== "quiz") setQuizReturn(null);
+  },[page]);
 
   async function refreshLLMSettings() {
     try {
@@ -80,6 +85,7 @@ export function App() {
     setSession(null);
     setOfflineMode(false);
     setActiveSubject(null);
+    setQuizReturn(null);
     setApiBannerDismissed(false);
     setPage("subjects");
   }
@@ -264,6 +270,7 @@ export function App() {
       )}
 
       <main className="min-h-0 flex-1 overflow-auto">
+        {page==="workspace" && quizReturn===activeSubject?.subject_id && <button className="btn-secondary btn-sm ml-3" onClick={()=>{setPage("quiz");setQuizReturn(null);}}>返回刚才的题目</button>}
         {page === "subjects" && (
           <Subjects reader={session.user.user_id} exams={calendar.rows} now={calendar.now}
             offlineMode={offlineMode}
@@ -277,15 +284,16 @@ export function App() {
         {page === "workspace" && activeSubject && (
           <Workspace onRelated={(sub,hit)=>{setJump(hit);setActiveSubject(sub);}} readerId={session.user.user_id} key={JSON.stringify([session.user.user_id,activeSubject.subject_id,llmSettings?.source_id,llmSettings?.provider,llmSettings?.base_url,llmSettings?.reasoning_model])} initialJump={jump} onJumpHandled={() => setJump(undefined)} subject={activeSubject} offlineMode={offlineMode} llmSettings={llmSettings} />
         )}
-        {page === "quiz" && activeSubject && (
-          <Quiz
+        {activeSubject && (page === "quiz" || (page === "workspace" && quizReturn === activeSubject.subject_id)) && (
+          <div className="h-full" hidden={page !== "quiz"}><Quiz key={activeSubject.subject_id}
+            onOpenSource={src => {setQuizReturn(activeSubject.subject_id);setJump(src);setPage("workspace");}}
             subject={activeSubject}
             offlineMode={offlineMode}
             onOpenVideoTopic={(topic) => {
               setVideoLaunchRequest({ section: "micro_topic", topic, nonce: Date.now() });
               setPage("videos");
             }}
-          />
+          /></div>
         )}
         {page === "videos" && activeSubject && (
           <VideoHub subject={activeSubject} offlineMode={offlineMode} launchRequest={videoLaunchRequest} />

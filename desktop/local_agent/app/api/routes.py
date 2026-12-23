@@ -250,8 +250,8 @@ async def upload_material(
         raise AppError(404, "NOT_FOUND", "学科不存在")
 
     orig_name = Path(file.filename or "upload.bin").name
-    if local_only and Path(orig_name).suffix.lower() not in {".pdf", *MARKDOWN_EXTENSIONS}:
-        raise AppError(400, "INVALID_REQUEST", "离线导入仅支持 PDF 和 Markdown")
+    if local_only and Path(orig_name).suffix.lower() not in {".pdf", ".zip", *MARKDOWN_EXTENSIONS}:
+        raise AppError(400, "INVALID_REQUEST", "离线导入仅支持 PDF、Markdown 或包含这些资料的 ZIP")
     folders = folder_hints(relative_path, orig_name)
     if import_mode == "revision" and (not replace_id or not expected_revision or orig_name.lower().endswith(".zip")):
         raise AppError(400, "INVALID_REQUEST", "更新版本需要指定原资料和版本，不支持整包替换")

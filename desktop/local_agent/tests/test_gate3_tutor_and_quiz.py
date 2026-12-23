@@ -409,3 +409,22 @@ def test_gate3_quiz_anti_spoiler_and_offline_cached_loop(tmp_path: Path) -> None
             headers=headers,
         )
         assert len(q_wrong.json()["questions"]) == 1
+
+def test_blank_quiz_reply_does_not_cache_and_retry_keeps_citation(tmp_path):
+    replies = iter(["", '{"knowledge_tags":["标签"]}', '{"reference_answer_md":"测试解析"}'])
+    app = create_app(settings=Settings(data_dir=tmp_path, local_api_token=LOCAL_TOKEN),
+                     embed_fn=_topic_embed, allow_com=False, llm_reasoning_fn=lambda *_: next(replies))
+    headers = {"X-Local-Token":LOCAL_TOKEN, "Origin":"http://localhost:5173"}
+    with TestClient(app) as client:
+        sid, _ = _setup_subject_with_slides(client,headers,tmp_path)
+        app.state.store.insert_exam_question(question_id="q_retry",subject_id=sid,material_id=None,chapter_id=None,
+            question_type="choice",stem_md="快速排序",figure_rel_paths=[],reference_answer_md=None)
+        path = "/local/questions/q_retry/explain"
+        for _ in range(2):
+            bad = client.post(path,headers=headers,json={})
+            assert bad.status_code == 502 and not app.state.store.get_exam_question("q_retry")["reference_answer_md"]
+        good = client.post(path,headers=headers,json={}).json()
+        again = client.post(path,headers=headers,json={}).json()
+        assert again["sources"] and again["sources"][0]["material_id"]==good["sources"][0]["material_id"]
+        rows=client.get(f"/local/subjects/{sid}/questions?reveal_cached=true",headers=headers).json()["questions"]
+        assert next(q for q in rows if q["question_id"]=="q_retry")["sources"]==again["sources"]

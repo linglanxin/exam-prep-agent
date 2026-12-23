@@ -7,6 +7,7 @@ import type { SubjectItem } from "./types";
 export interface Candidate extends Exam {
   checked: boolean;
   past: boolean;
+  reviewText?: string;
 }
 export const examLimits = { title: 160, exam_at: 16, location: 240, note: 500 } as const;
 
@@ -33,12 +34,19 @@ function matchCourse(title: string, subjects: SubjectItem[]) {
   return near.length === 1 ? near[0].subject_id : null;
 }
 
-export function preview(fields: ExamFields[], subjects: SubjectItem[], now = Date.now()): Candidate[] {
+export function preview(fields: ExamFields[], subjects: SubjectItem[], now = Date.now(), keepIncomplete = false): Candidate[] {
   if (fields.length > 500) throw Error("一次最多导入 500 条考试");
   const result: Candidate[] = [];
   for (const row of fields) {
     const parsed = examStart(row);
-    if (!parsed) continue;
+    if (!parsed) {
+      if (keepIncomplete) {
+        const title = clip((row.title || row.name || "").trim(), examLimits.title);
+        result.push({title, exam_at:"", location:clip(row.location || "",examLimits.location), note:clip(row.note || "",examLimits.note),
+          subject_id:matchCourse(title,subjects), checked:false, past:false, reviewText:[row.title,row.date,row.time,row.location].filter(Boolean).join(" ") || "未识别到开考时间"});
+      }
+      continue;
+    }
     const { title, at, times, value } = parsed;
     const note = [
       times.length > 1 ? times.slice(0, 2).join("-") : "",
@@ -52,6 +60,7 @@ export function preview(fields: ExamFields[], subjects: SubjectItem[], now = Dat
     result.push({
       title: clip(title, examLimits.title),
       exam_at: at,
+      ...(row.end_at && row.end_at > at ? {end_at: row.end_at} : times[1] ? {end_at: at.slice(0,11)+times[1]} : {}),
       location: clip(row.location?.trim() || "", examLimits.location),
       note: clip(note, examLimits.note),
       subject_id: matchCourse(title, subjects),
@@ -66,19 +75,26 @@ export function preview(fields: ExamFields[], subjects: SubjectItem[], now = Dat
 // Keep recognized text inert. A screenshot is never interpreted as HTML or a calendar.
 export function parseScreenshot(text: string, subjects: SubjectItem[], now = Date.now()) {
   const matrix = text.split(/\r?\n/).filter((line) => line.trim()).map((line) => line.split("\t"));
-  const rows = examRows(null, matrix).filter((row) => examStart(row));
-  if (rows.length) return preview(rows, subjects, now);
+  if (matrix.length > 501) throw Error("一次最多导入 500 条考试");
+  const rows = examRows(null, matrix, true);
+  if (rows.length) return preview(rows, subjects, now, true);
   const plain: ExamFields[] = [];
+  let recognizedDate = false;
   for (const cells of matrix) {
     const line = cells.join(" ").normalize("NFKC").trim().slice(0, 2048);
     const match = line.match(/^(.+?)\s*(\d{4}[年./-]\d{1,2}[月./-]\d{1,2}日?\s*[(]?\s*\d{1,2}:\d{2}(?:\s*[-~至—.]\s*\d{1,2}:\d{2})?\)?)(.*)$/);
-    if (!match) continue;
+    if (!match) {
+      const dated = line.match(/^(.+?)\s*(\d{4}[年./-].*)$/);
+      if (dated) {plain.push({title:dated[1].trim(), time:dated[2]});recognizedDate=true;}
+      else plain.push({title:line});
+      continue;
+    }
     const title = match[1].replace(/^\d+[.、]?\s+|^课程(?:名称)?[:：]\s*/g, "").trim();
     const location = match[3].replace(/^\s*(?:考场|地点|教室)[:：]?/, "").trim();
-    if (title && !/^\d+$/.test(title)) plain.push({title, time: match[2], location});
+    if (title && !/^\d+$/.test(title)) {plain.push({title, time: match[2], location});recognizedDate=true;}
   }
-  if (!plain.length) throw Error("未识别到完整日程。请在下方修正文字，每行填写课程、完整日期和开考时间。");
-  return preview(plain, subjects, now);
+  if (!recognizedDate || !plain.length) throw Error("未识别到完整日程。请在下方修正文字，每行填写课程、完整日期和开考时间。");
+  return preview(plain, subjects, now, true);
 }
 
 function calendar(text: string): ExamFields[] {
@@ -88,12 +104,13 @@ function calendar(text: string): ExamFields[] {
     if (!event.startDate || event.startDate.isDate || component.getFirstPropertyValue("status") === "CANCELLED")
       return [];
     const at = localMinute(event.startDate.toJSDate());
-    const end = component.hasProperty("dtend") ? localMinute(event.endDate.toJSDate()).slice(11) : "";
+    const end = component.hasProperty("dtend") ? localMinute(event.endDate.toJSDate()) : "";
     return [
       {
         title: event.summary,
         date: at.slice(0, 10),
-        time: at.slice(11) + (end ? "-" + end : ""),
+        time: at.slice(11),
+        end_at: end,
         location: event.location,
       },
     ];

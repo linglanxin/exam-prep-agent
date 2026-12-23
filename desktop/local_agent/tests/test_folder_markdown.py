@@ -76,3 +76,38 @@ def test_plain_markdown_zip_and_invalid_inputs(tmp_path):
         assert result["status"] == "done"
         assert store.list_chapters(sid)[0]["title"] == "第五章 死锁"
         assert store.get_material(result["material_ids"][0])["category"] == "notes"
+
+def test_standalone_zip_offline_keeps_folders_skips_repeats_and_rejects_bad_batches(tmp_path):
+    def zip_bytes(entries):
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf,"w") as z:
+            for name, body in entries:
+                z.writestr(name,body)
+        return buf.getvalue()
+    client,_,headers = _create_test_client(tmp_path)
+    with client:
+        sid=client.post("/local/subjects",headers=headers,json={"name":"合成导入课"}).json()["subject_id"]
+        store=client.app.state.store
+        def submit(entries):
+            return upload(client,headers,sid,"合集.zip",zip_bytes(entries),local_only="true",import_mode="review")
+        files=[("第一章/例题.md","# 合成例题"),("第二章/摘要.md","# 合成摘要")]
+        out=submit(files)
+        assert out["status"]=="done" and len(out["material_ids"])==2, out
+        assert len(store.list_chapters(sid)) >= 2
+        assert submit(files)["stage"]=="duplicate"
+        for extra, why in [(("第三章/演示.pptx","synthetic"),"离线"), (("第一章/例题.MD","duplicate"),"重名")]:
+            bad=submit([*files,extra])
+            assert bad["status"]=="failed" and why in bad["error"]["message"], bad
+        assert len(store.list_materials(sid))==2
+
+def test_small_zip_extraction_limits_with_normal_documents(tmp_path):
+    import pytest
+    from app.services.archive_importer import safe_extract_zip
+    archive=tmp_path/"fixture.zip"
+    with zipfile.ZipFile(archive,"w") as z:
+        z.writestr("one.md","hello")
+        z.writestr("two.md","world")
+    for options in [{"max_files":1},{"max_bytes":6}]:
+        with pytest.raises(AppError):
+            safe_extract_zip(archive,tmp_path/"staging",**options)
+        assert not (tmp_path/"staging").exists()

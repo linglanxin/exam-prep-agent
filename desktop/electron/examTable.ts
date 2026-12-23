@@ -1,7 +1,7 @@
-export type ExamFields = Partial<Record<"title" | "date" | "time" | "location" | "seat" | "name" | "note", string>>;
+export type ExamFields = Partial<Record<"title" | "date" | "time" | "location" | "seat" | "name" | "note" | "end_at", string>>;
 
 // Deliberately self-contained: the same function runs in an unprivileged frame or an inert fragment.
-export function examRows(root: ParentNode | null, matrix?: string[][]): ExamFields[] {
+export function examRows(root: ParentNode | null, matrix?: string[][], keepIncomplete = false): ExamFields[] {
   const result: ExamFields[] = [];
   type Key = keyof ExamFields;
   const fields: Record<string, Key> = {
@@ -31,7 +31,7 @@ export function examRows(root: ParentNode | null, matrix?: string[][]): ExamFiel
       const value = values[i]?.trim();
       if (key && value && !row[key]) row[key] = value.slice(0, 500);
     });
-    if ((row.title || row.name) && (row.date || row.time)) result.push(row);
+    if (((row.title || row.name) && (row.date || row.time)) || (keepIncomplete && Object.keys(row).length > 0)) result.push(row);
     if (result.length > 500) throw Error("一次最多导入 500 条考试");
   }
   function valid(keys: (Key | undefined)[]) {
@@ -107,11 +107,18 @@ export function examStart(row: ExamFields) {
   const title = (row.title || row.name || "").trim();
   const text = [row.date, row.time].join(" ").normalize("NFKC");
   const date = text.match(/(\d{4})\s*[年./-]\s*(\d{1,2})\s*[月./-]\s*(\d{1,2})日?/);
-  const times = Array.from(
-    text.matchAll(/(\d{1,2})\s*:\s*(\d{2})(?::\d{2})?/g),
-    (m) => m[1].padStart(2, "0") + ":" + m[2],
-  );
-  if (!title || !date || !times.length) return null;
+  if (!title || !date) return null;
+  // Only a clock at the start of the time segment may be the opening time.
+  // Searching for the first plausible clock silently turns a damaged start into the end.
+  const raw = text.slice(date.index! + date[0].length).trim();
+  const match = raw.match(/^\(?\s*(\d{1,2})\s*:\s*(\d{2})(?::\d{2})?(?:\s*[-~至—–.]\s*(\d{1,2})\s*:\s*(\d{2})(?::\d{2})?)?\s*\)?$/);
+  if (!match) return null;
+  const times = [match[1].padStart(2,"0")+":"+match[2]];
+  if (match[3]) {
+    const end = match[3].padStart(2,"0")+":"+match[4];
+    if (Number(match[3]) > 23 || Number(match[4]) > 59 || end <= times[0]) return null;
+    times.push(end);
+  }
   const at = [date[1], date[2].padStart(2, "0"), date[3].padStart(2, "0")].join("-") + "T" + times[0];
   const value = new Date(at);
   if (!Number.isFinite(value.getTime()) || localMinute(value) !== at) return null;

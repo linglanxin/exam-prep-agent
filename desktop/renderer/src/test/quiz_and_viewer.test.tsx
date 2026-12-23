@@ -276,14 +276,15 @@ describe("Quiz Redesign, Enhanced PPT/PDF Viewer & Visual Collapsible Chapter Tr
             reference_answer_md: "AI 生成解析：无向完全图边数为 $\\frac{n(n-1)}{2} = 45$。",
             answer_source: "ai_generated",
             knowledge_tags: ["图论基础", "完全图"],
-            sources: [],
+            sources: [{ref_id:"S1",material_id:"m1",filename:"示例课件",preview_page_no:5,chunk_id:"c1",snippet:"例子"}],
           });
         }
         return jsonResponse({}, 404);
       })
     );
 
-    render(<Quiz subject={subject} offlineMode={false} />);
+    const onOpenSource=vi.fn();
+    render(<Quiz subject={subject} offlineMode={false} onOpenSource={onOpenSource} />);
 
     // Single-question mode initially renders q1 with top-right knowledge tags and hides q2
     await screen.findByTestId("quiz-card-q1");
@@ -325,6 +326,8 @@ describe("Quiz Redesign, Enhanced PPT/PDF Viewer & Visual Collapsible Chapter Tr
     fireEvent.click(screen.getByTestId("reveal-cached-q2"));
     const q2AnswerBox = await screen.findByTestId("cached-answer-q2");
     expect(q2AnswerBox).toHaveTextContent("AI 生成解析");
+    fireEvent.click(screen.getByRole("button",{name:"打开 示例课件 第 5 页"}));
+    expect(onOpenSource).toHaveBeenCalledWith(expect.objectContaining({material_id:"m1",preview_page_no:5}));
     expect(explainCalls).toEqual(["q2"]);
 
     // Filter by bookmarked -> only q1 stays visible

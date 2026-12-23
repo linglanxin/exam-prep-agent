@@ -7,7 +7,7 @@
 ## 学生三步上手
 
 1. **安装并登录**。从 Releases 下载最新安装包。首次使用需要联网注册，若提示邀请码，请向服务管理员领取。
-2. **建课并导入**。在资料库创建课程，导入整个课程文件夹，或先放入一份 PDF 和一篇 Markdown 笔记。
+2. **建课并导入**。在工作台左侧直接选择「导入文件夹」或「导入 ZIP」。ZIP 会按内层目录整理，单包 ≤50 MB、解压后 ≤200 MB、≤200 个文件；离线支持 PDF/Markdown 合集，含需在线处理的课件会提示且不导入。在资料库创建课程，导入整个课程文件夹，或先放入一份 PDF 和一篇 Markdown 笔记。
 3. **边读边问**。中栏打开课件，选中难点后在右栏提问。点击引用回到出处。没有模型 Key 时，可先用本地搜索，或用模式 B 生成带上下文的提示词，自行决定是否复制给其他工具。
 
 ## 复习时能做什么
@@ -58,7 +58,7 @@ npm --prefix renderer ci
 npm run dist:win
 ```
 
-输出为 `desktop/release/ExamPrepAgent-Setup-2.0.1-x64.exe`。客户端运行时优先读取 `CLOUD_HELPER_URL`，也可在打包前将服务地址写入 `desktop/electron/dist/cloud-config.local.json` 的 `cloudHelperUrl` 字段。默认连接 `http://127.0.0.1:18090`。请勿提交本地配置或密钥。
+当前源码版本为 2.0.2；本地构建输出为 `desktop/release/ExamPrepAgent-Setup-2.0.2-x64.exe`（不代表已在 Releases 发布）。客户端运行时优先读取 `CLOUD_HELPER_URL`，也可在打包前将服务地址写入 `desktop/electron/dist/cloud-config.local.json` 的 `cloudHelperUrl` 字段。默认连接 `http://127.0.0.1:18090`。请勿提交本地配置或密钥。
 
 ## License
 

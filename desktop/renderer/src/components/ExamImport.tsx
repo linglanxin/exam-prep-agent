@@ -84,7 +84,7 @@ export default function ExamImport({ subjects, offline, save, close }: Props) {
   const selected = rows.filter((row) => row.checked);
   const invalid = selected.some(
     (row) =>
-      !row.exam_at ||
+      !row.exam_at || (!!row.end_at && row.end_at <= row.exam_at) ||
       !row.title.trim() ||
       row.title.length > examLimits.title ||
       row.location.length > examLimits.location ||
@@ -253,7 +253,7 @@ export default function ExamImport({ subjects, offline, save, close }: Props) {
       ) : (
         <>
           <p className="mb-3 text-xs text-ink-600">
-            已识别 {rows.length} 项，默认仅选未开考项。请核对时间、地点和关联课程，重复记录会跳过。
+            共 {rows.length} 项，其中 {rows.filter(row => row.reviewText && (!row.exam_at || !row.title.trim())).length} 项待核对。默认仅选时间明确的未开考项。请核对时间、地点和关联课程，重复记录会跳过。
           </p>
           {fromImage && <div className="mb-3 space-y-2 text-xs text-ochre-700">
             <p>请对照原图核对课名、日期和时间，留意漏行。可直接修改下表，或返回修正识别文字。</p>
@@ -265,7 +265,7 @@ export default function ExamImport({ subjects, offline, save, close }: Props) {
             <table className="w-full text-left text-xs">
               <thead className="sticky top-0 bg-sunken">
                 <tr>
-                  {["导入", "课程", "开考时间", "地点", "备注与座位", "关联课程"].map((name) => (
+                  {["导入", "课程", "开考时间", "地点", "备注与座位", "结束时间（可选）", "关联课程"].map((name) => (
                     <th className="p-2" key={name}>
                       {name}
                     </th>
@@ -279,10 +279,12 @@ export default function ExamImport({ subjects, offline, save, close }: Props) {
                       <input
                         type="checkbox"
                         aria-label={"导入第" + (i + 1) + "项"}
+                        disabled={!row.title.trim() || !row.exam_at}
                         checked={row.checked}
                         onChange={(e) => update(i, { checked: e.target.checked })}
                       />
-                      {row.past && <span className="block whitespace-nowrap text-ink-500">已结束</span>}
+                      {row.reviewText && (!row.exam_at || !row.title.trim()) && <span className="block text-ochre-700">待核对：{row.reviewText}</span>}
+                      {row.past && <span className="block whitespace-nowrap text-ink-500">已开考</span>}
                     </td>
                     {(["title", "exam_at", "location", "note"] as const).map((key) => (
                       <td key={key} className="p-1">
@@ -296,13 +298,16 @@ export default function ExamImport({ subjects, offline, save, close }: Props) {
                             update(i, {
                               [key]: e.target.value,
                               ...(key === "exam_at"
-                                ? { past: new Date(e.target.value).getTime() <= Date.now() }
+                                ? { checked:false, end_at:null, past: new Date(e.target.value).getTime() <= Date.now() }
                                 : {}),
                             })
                           }
                         />
                       </td>
                     ))}
+                    <td className="p-1"><input type="datetime-local" className="input min-w-24 !px-2 !text-xs"
+                      aria-label={"end_at-"+i} value={row.end_at || ""} min={row.exam_at || undefined}
+                      onChange={e=>update(i,{end_at:e.target.value || null})} /></td>
                     <td>
                       <select
                         className="input max-w-40 !text-xs"
@@ -341,9 +346,10 @@ export default function ExamImport({ subjects, offline, save, close }: Props) {
               onClick={() =>
                 void run(async () => {
                   await save(
-                    selected.map(({ title, exam_at, location, note, subject_id }) => ({
+                    selected.map(({ title, exam_at, end_at, location, note, subject_id }) => ({
                       title,
                       exam_at,
+                      ...(end_at ? {end_at} : {}),
                       location,
                       note,
                       subject_id,

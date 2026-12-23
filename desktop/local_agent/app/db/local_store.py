@@ -893,10 +893,11 @@ class LocalStore:
             self._conn.execute(
                 """
                 UPDATE exam_questions
-                SET last_user_answer = ?, last_feedback_md = ?, reference_answer_md = ?, mastery_level = ?
+                SET last_user_answer = ?, last_feedback_md = ?, reference_answer_md = ?, mastery_level = ?,
+                    answer_sources_json = CASE WHEN reference_answer_md IS ? THEN answer_sources_json ELSE '[]' END
                 WHERE question_id = ?
                 """,
-                (user_answer, feedback_md, final_ref, mastery_level, question_id),
+                (user_answer, feedback_md, final_ref, mastery_level, final_ref, question_id),
             )
             return self.get_exam_question(question_id)  # type: ignore[return-value]
 
@@ -918,6 +919,7 @@ class LocalStore:
         *,
         reference_answer_md: str,
         answer_source: str,
+        sources: list[dict] | None = None,
         tags: list[str] | None = None,
     ) -> dict[str, Any]:
         with self._lock, self._conn:
@@ -932,10 +934,10 @@ class LocalStore:
             self._conn.execute(
                 """
                 UPDATE exam_questions
-                SET reference_answer_md = ?, answer_source = ?, tags_json = ?
+                SET reference_answer_md = ?, answer_source = ?, tags_json = ?, answer_sources_json = ?
                 WHERE question_id = ?
                 """,
-                (reference_answer_md, answer_source, next_tags_json, question_id),
+                (reference_answer_md, answer_source, next_tags_json, json.dumps(sources or [],ensure_ascii=False), question_id),
             )
             return self.get_exam_question(question_id)  # type: ignore[return-value]
 

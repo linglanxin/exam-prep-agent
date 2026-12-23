@@ -353,6 +353,7 @@ describe("Verification Gate 4 — Desktop Frontend Automated Suite", () => {
               has_cached_answer: true,
               reference_answer_md: reveal ? "正确答案：D。抢占式调度不属于死锁必要条件。" : null,
               last_feedback_md: reveal ? "上次练习已掌握。" : null,
+              sources: reveal ? [{material_id:"mat_os1",ref_id:"S1",chunk_id:"c",filename:"进程调度.pdf",preview_page_no:3,snippet:""}] : [],
               mastery_level: "mastered",
             },
           ],
@@ -371,8 +372,8 @@ describe("Verification Gate 4 — Desktop Frontend Automated Suite", () => {
     fireEvent.click(await screen.findByText("操作系统"));
     await waitFor(() => expect(screen.getByTestId("pdf-preview-pane")).toBeInTheDocument());
     const uploadToggle=screen.getByTestId("section-toggle-upload");
-    expect(uploadToggle).toHaveAttribute("aria-expanded","false");
-    fireEvent.click(uploadToggle);
+    expect(uploadToggle).toHaveAttribute("aria-expanded","true");
+    expect(screen.getByRole("button",{name:"导入 ZIP"})).toBeEnabled();
     expect(screen.getByTestId("upload-material-input")).toBeEnabled();
     expect(screen.getByTestId("upload-material-input")).toHaveAttribute("accept",".pdf,.md,.markdown");
 
@@ -384,6 +385,11 @@ describe("Verification Gate 4 — Desktop Frontend Automated Suite", () => {
 
     const cachedBox = await screen.findByTestId("cached-answer-q_os1");
     expect(cachedBox).toHaveTextContent("正确答案：D");
+    fireEvent.click(screen.getByRole("button",{name:"打开 进程调度.pdf 第 3 页"}));
+    await waitFor(()=>expect(screen.getByTestId("pdf-current-page")).toHaveTextContent("3"));
+    fireEvent.click(screen.getByRole("button",{name:"返回刚才的题目"}));
+    expect(screen.getByTestId("cached-answer-q_os1")).toBeVisible();
+    expect(screen.getByTestId("cached-answer-q_os1")).toHaveTextContent("正确答案：D");
   });
 
   it("4. Malicious <script> and onerror XSS payloads in LLM output are sanitized cleanly", () => {

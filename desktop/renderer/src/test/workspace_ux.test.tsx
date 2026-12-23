@@ -518,6 +518,28 @@ describe("Workspace UX fixes: Category Tree, Batch Upload, Double-Click Preview 
     await waitFor(() => expect(modes).toEqual(["review", "copy"]));
   });
 
+  it("shows folder and ZIP actions and sends selected ZIP via offline upload without using a model",async()=>{
+    const uploads: FormData[]=[];
+    vi.stubGlobal("fetch",vi.fn(async(url:string,init?:RequestInit)=>{
+      if(url.endsWith("/materials") && init?.method==="POST"){uploads.push(init.body as FormData);return jsonResponse({task_id:"tZip"},202);}
+      if(url.endsWith("/tasks/tZip"))return jsonResponse({status:"done",stage:"completed"});
+      if(url.endsWith("/materials"))return jsonResponse({materials:[]});
+      if(url.endsWith("/chapters"))return jsonResponse({chapters:[]});
+      return jsonResponse({},404);
+    }));
+    render(<Workspace subject={subject} readerId="synthetic-student" offlineMode={true} llmSettings={llmSettings}/>);
+    const input=screen.getByTestId("upload-zip-input");
+    const chooser=vi.spyOn(input,"click");
+    expect(screen.getByRole("button",{name:"导入文件夹"})).toBeVisible();
+    fireEvent.click(screen.getByRole("button",{name:"导入 ZIP"}));
+    expect(chooser).toHaveBeenCalledOnce();
+    fireEvent.change(input,{target:{files:[new File(["fixture"],"笔记.zip")]}});
+    await waitFor(()=>expect(uploads).toHaveLength(1));
+    expect(uploads[0].get("local_only")).toBe("true");
+    expect((uploads[0].get("file") as File).name).toBe("笔记.zip");
+    await screen.findByText("已导入 1 个文件");
+  });
+
   it("imports nested Markdown files, skips unrelated files and opens a safe native preview", async () => {
     const paths: string[] = [];
     const note = { material_id: "md_1", category: "notes", filename: "复习总结.MD", chapter_id: "c1",

@@ -76,10 +76,12 @@ class IngestionPipeline:
                 self.store.update_task(task_id, status="running", progress_pct=20, stage="validating_archive")
                 extract_dir = cleanup_dir / "extracted"
                 extracted = safe_extract_zip(staged_path, extract_dir)
+                if local_only and any(p.suffix.lower() in SUPPORTED_EXTENSIONS - ({".pdf"} | MARKDOWN_EXTENSIONS) for p in extracted):
+                    raise AppError(400, "INVALID_REQUEST", "离线 ZIP 含需联网处理的课件，请只保留 PDF、Markdown 或联网导入；未导入任何资料。")
                 for p in extracted:
                     if p.suffix.lower() in SUPPORTED_EXTENSIONS:
                         children = p.relative_to(extract_dir.resolve()).parts[:-1]
-                        path = (*folders, *children) if folders is not None else None
+                        path = (*(folders or ()), *children) or None
                         files_to_ingest.append((p, p.name, path))
                 if not files_to_ingest:
                     raise AppError(400, "UNSAFE_ARCHIVE", "压缩包中未包含支持的课件或图片格式")

@@ -492,20 +492,24 @@ export async function streamChat(subject: string, payload: {request_id:string;se
   try {
     while (!signal.aborted) {
       const {value,done}=await reader.read();
-      if (done) break;
-      buffer+=decoder.decode(value,{stream:true});
+      buffer+=done ? decoder.decode() : decoder.decode(value,{stream:true});
       const lines=buffer.split("\n");
-      buffer=lines.pop()!;
+      buffer=done ? "" : lines.pop()!;
       for (const line of lines) {
         if (!line.trim()) continue;
         const event=JSON.parse(line);
         if (event.request_id!==payload.request_id || event.session_id!==payload.session_id)
           throw new Error("回答标识不匹配");
-        if (event.type==="error") throw new Error(event.message);
-        if (event.type==="delta" && !signal.aborted) onDelta(event.text);
+        if (event.type==="error") throw new Error(event.message || "模型返回错误，请重试");
+        if (event.type==="delta" && !signal.aborted && typeof event.text==="string") onDelta(event.text);
         if (event.type==="result") result=event.data;
-        if (event.type==="done" && result) return result;
+        if (event.type==="done") {
+          if (!result || typeof result.answer_md !== "string" || !result.answer_md.trim())
+            throw new Error("模型未返回正文，请重试或更换模型");
+          return result;
+        }
       }
+      if (done) break;
     }
     throw new Error("回答中断");
   } finally {

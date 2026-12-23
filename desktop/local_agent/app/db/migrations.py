@@ -67,7 +67,19 @@ def _exams(db: sqlite3.Connection) -> None:
     db.execute("CREATE INDEX exam_calendar ON exam_schedules(reader,exam_at)")
 
 
-STEPS = (_initial, install, _reading, _notes, _conversations, _shelves, _relations, _exams)
+def _exam_end_and_quiz_references(db: sqlite3.Connection) -> None:
+    db.execute("ALTER TABLE exam_schedules ADD COLUMN end_at TEXT")
+    db.execute("""ALTER TABLE exam_questions ADD COLUMN answer_sources_json TEXT NOT NULL DEFAULT '[]'""")
+    # Old imports prefixed their notes with a normalized range. Never infer a
+    # duration for manual entries; their notes and all prior data stay intact.
+    import re
+    for eid, start, note in db.execute("SELECT exam_id,exam_at,note FROM exam_schedules"):
+        match = re.match(r"^(\d\d:\d\d)-([01]\d:[0-5]\d|2[0-3]:[0-5]\d)(?: · |$)", note)
+        if match and start[11:] == match[1] and match[2] > match[1]:
+            db.execute("UPDATE exam_schedules SET end_at=? WHERE exam_id=?", (start[:11]+match[2],eid))
+
+
+STEPS = (_initial, install, _reading, _notes, _conversations, _shelves, _relations, _exams, _exam_end_and_quiz_references)
 
 
 def prepare(root: Path, db: sqlite3.Connection) -> tuple[int, str | None]:

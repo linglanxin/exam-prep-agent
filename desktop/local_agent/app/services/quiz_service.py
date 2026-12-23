@@ -115,6 +115,7 @@ class QuizService:
                     "answer_source": ans_source,
                     "has_cached_answer": has_cached,
                     "reference_answer_md": r["reference_answer_md"] if reveal_cached else None,
+                    "sources": json.loads(r.get("answer_sources_json") or "[]") if reveal_cached else [],
                     "last_feedback_md": r["last_feedback_md"] if reveal_cached else None,
                     "mastery_level": r["mastery_level"],
                 }
@@ -143,7 +144,7 @@ class QuizService:
                 "reference_answer_md": existing_ref,
                 "answer_source": question.get("answer_source") or "uploaded",
                 "knowledge_tags": existing_tags,
-                "sources": [],
+                "sources": json.loads(question.get("answer_sources_json") or "[]"),
             }
 
         if (
@@ -183,6 +184,8 @@ class QuizService:
         )
         raw_reply = self.llm_router.complete_reasoning(system_prompt, user_prompt, images=images or None)
 
+        if not isinstance(raw_reply, str):
+            raise AppError(502,"UPSTREAM_ERROR","模型未返回解析正文，请重试")
         parsed_ref = raw_reply.strip()
         extra_tags: list[str] = []
         match = re.search(r"\{.*\}", raw_reply, re.DOTALL)
@@ -190,9 +193,9 @@ class QuizService:
             try:
                 data = json.loads(match.group(0))
                 if isinstance(data, dict):
-                    candidate_ref = str(data.get("reference_answer_md") or "").strip()
-                    if candidate_ref:
-                        parsed_ref = candidate_ref
+                    text = data.get("reference_answer_md")
+                    candidate_ref = text.strip() if isinstance(text,str) else ""
+                    parsed_ref = candidate_ref
                     raw_tags = data.get("knowledge_tags")
                     if isinstance(raw_tags, list):
                         extra_tags = [str(t).strip() for t in raw_tags if str(t).strip()]
@@ -200,7 +203,7 @@ class QuizService:
                 pass
 
         if not parsed_ref:
-            parsed_ref = "暂无解析输出，请重试。"
+            raise AppError(502,"UPSTREAM_ERROR","模型未返回解析正文，请重试；不会缓存此次响应。")
 
         merged_tags: list[str] = []
         for tag in [*existing_tags, *extra_tags]:
@@ -215,6 +218,8 @@ class QuizService:
             reference_answer_md=parsed_ref,
             answer_source="ai_generated",
             tags=merged_tags,
+            sources=[{**{k:v for k,v in s.items() if k in {"ref_id","material_id","filename","preview_page_no","chunk_id","revision_id"}}, "snippet":""}
+                     for s in public_sources(sources)],
         )
         return {
             "question_id": question_id,
@@ -346,11 +351,18 @@ class QuizService:
 
     @staticmethod
     def _parse_grading_reply(raw_reply: str, existing_ref: str | None) -> dict[str, Any]:
+        if not raw_reply or not raw_reply.strip():
+            raise AppError(502,"UPSTREAM_ERROR","模型未返回批改结果，请重试；不会更新掌握度。")
         match = re.search(r"\{.*\}", raw_reply, re.DOTALL)
         if match:
             try:
                 data = json.loads(match.group(0))
-                is_correct = bool(data.get("is_correct", False))
+                flag = data.get("is_correct", False)
+                if isinstance(flag, str) and flag.strip().lower() in {"true","false"}:
+                    flag = flag.strip().lower() == "true"
+                if not isinstance(flag, bool):
+                    raise AppError(502,"UPSTREAM_ERROR","模型返回的对错标记无效，请重试")
+                is_correct = flag
                 score_pct = int(data.get("score_pct", 100 if is_correct else 0))
                 score_pct = max(0, min(100, score_pct))
                 mastery = str(data.get("mastery_level", "")).strip()

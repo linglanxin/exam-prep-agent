@@ -55,7 +55,7 @@ import type {
 interface WorkspaceProps {
   onRelated?:(sub:SubjectItem,hit:import("@/lib/types").LibraryHit)=>void;
   readerId?: string;
-  initialJump?: { material_id: string; preview_page_no: number };
+  initialJump?: { material_id: string; preview_page_no: number; revision_id?: string };
   onJumpHandled?: () => void;
   subject: SubjectItem;
   offlineMode: boolean;
@@ -239,7 +239,7 @@ export function Workspace({ subject, offlineMode, llmSettings, initialJump, onJu
   const [task, setTask] = useState<LocalTaskStatus | null>(null);
   const [batchProgress, setBatchProgress] = useState<BatchUploadProgress | null>(null);
   const [isDragging, setIsDragging] = useState(false);
-  const [uploadSectionCollapsed, setUploadSectionCollapsed] = useState(true);
+  const [uploadSectionCollapsed, setUploadSectionCollapsed] = useState(false);
   const [chapterSectionCollapsed, setChapterSectionCollapsed] = useState(false);
   const [materialSectionCollapsed, setMaterialSectionCollapsed] = useState(false);
   const [collapsedCategories, setCollapsedCategories] = useState<Record<string, boolean>>({});
@@ -283,6 +283,7 @@ export function Workspace({ subject, offlineMode, llmSettings, initialJump, onJu
   const queryInput = useRef<HTMLTextAreaElement>(null);
   const folderInput = useRef<HTMLInputElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
+  const zipInput = useRef<HTMLInputElement>(null);
   const uploadWorkerRunningRef = useRef<boolean>(false);
   const activeMaterialIdRef = useRef<string | null>(null);
   const revisionRef = useRef<string | undefined>(undefined);
@@ -345,6 +346,9 @@ export function Workspace({ subject, offlineMode, llmSettings, initialJump, onJu
           setPreviewPage(page => changedVersion ? lastPage(scope, updatedActive)
             : position(updatedActive, page).page);
         }
+      } else if (initialJump && !res.materials.some(m => m.material_id === initialJump.material_id && (!initialJump.revision_id || m.revision_id === initialJump.revision_id))) {
+        setErrorBanner("引用资料已移除或版本已变化，请检查回收站或原版本。");
+        onJumpHandled?.();
       } else if (res.materials.length > 0) {
         const hit = res.materials.find(m => m.material_id === initialJump?.material_id);
         const recent = recentIds(scope).map(id => res.materials.find(m => m.material_id === id)).find(Boolean);
@@ -519,7 +523,7 @@ export function Workspace({ subject, offlineMode, llmSettings, initialJump, onJu
 
   function enqueueFilesUpload(entries: ImportFile[]) {
     if (localReadOnly) return;
-    const eligible = offlineMode ? entries.filter(e=>/\.(pdf|md|markdown)$/i.test(e.file.name)) : entries;
+    const eligible = offlineMode ? entries.filter(e=>/\.(pdf|md|markdown|zip)$/i.test(e.file.name)) : entries;
     const { usable: files, skipped } = prepareFiles(eligible);
     if (!files.length) {
       setImportSummary("没有可导入的资料，请检查文件格式");
@@ -813,6 +817,7 @@ export function Workspace({ subject, offlineMode, llmSettings, initialJump, onJu
         });
       }
       if(controller.signal.aborted) throw new Error("已停止");
+      if (!res || typeof res.answer_md !== "string" || !res.answer_md.trim()) throw Error("模型未返回正文，请重试或更换模型");
       const content=res.warning_banner && res.answer_md.startsWith(res.warning_banner)?
         res.answer_md.slice(res.warning_banner.length).trim():res.answer_md;
       finish({content,status:"done",badge:res.badge,warningBanner:res.warning_banner,sources:res.sources,
@@ -1028,16 +1033,20 @@ export function Workspace({ subject, offlineMode, llmSettings, initialJump, onJu
                     <FolderOpen size={15} /> 导入文件夹
                   </button>
                   <button type="button" disabled={localReadOnly} className="btn-secondary btn-sm flex-1 whitespace-nowrap !px-1 !text-xs"
+                    onClick={() => zipInput.current?.click()}>导入 ZIP</button>
+                  <button type="button" disabled={localReadOnly} className="btn-secondary btn-sm flex-1 whitespace-nowrap !px-1 !text-xs"
                     onClick={() => fileInput.current?.click()}>
                     <UploadCloud size={15} /> 选文件
                   </button>
                 </div>
+                <input ref={zipInput} type="file" multiple accept=".zip" disabled={localReadOnly}
+                  data-testid="upload-zip-input" className="hidden" onChange={handleSelection} />
                 <input ref={fileInput} type="file" multiple accept={offlineMode ? ".pdf,.md,.markdown" : ACCEPT_MATERIALS} disabled={localReadOnly}
                   data-testid="upload-material-input" className="hidden" onChange={handleSelection} />
                 <input ref={folderInput} type="file" multiple {...{ webkitdirectory: "" }} disabled={localReadOnly}
                   data-testid="upload-folder-input" className="hidden" onChange={handleSelection} />
                 <p className="mt-2 text-[11px] leading-5">
-                  {offlineMode ? "离线仅导入 PDF 和 Markdown，不调用云服务" : "拖入文件夹，自动创建章节并分类"}
+                  {offlineMode ? "离线支持 PDF、Markdown 及包含这些资料的 ZIP，不调用云服务" : "拖入文件夹，自动创建章节并分类"}
                   {!offlineMode && <><br />MD · PDF · PPT · Word · 图片 · ZIP</>}
                 </p>
               </div>

@@ -229,7 +229,7 @@ export function Subjects({ exams=[],now=Date.now(),reader, offlineMode, onSelect
                   <div className="flex items-center justify-between gap-3">
                     <h3 className="truncate text-lg font-semibold group-hover:text-clay-600" title={sub.name}>{sub.name}</h3>
                     {exam && <span className="ml-auto shrink-0 rounded-full bg-ochre-50 px-2 py-1 text-xs tabular-nums text-ochre-700">
-                      {exam.exam_at.slice(5,10).replace("-","/")} 考 · {countdown(exam.exam_at,now).label}
+                      {exam.exam_at.slice(5,10).replace("-","/")} 考 · {countdown(exam.exam_at,now,exam.end_at).label}
                     </span>}
                     <ArrowUpRight size={18} className="shrink-0 text-ink-400 group-hover:text-clay-600" />
                   </div>

@@ -633,6 +633,8 @@ POST /local/materials/{material_id}/local-ocr accepts revision_id and page. Read
 
 All routes use `verify_local_request` (local token and origin rules), without cloud credentials or an LLM key.
 `reader` is the desktop user ID (1–160 characters), a local partition key, not a separate authentication mechanism.
+The optional nullable `end_at` uses the same local-minute format and must be later than `exam_at`. Schema v9 keeps unknown ends null; it never assumes a two-hour duration.
+
 An exam input contains `title` (trimmed, 1–160), `exam_at` (valid local wall time, `YYYY-MM-DDTHH:mm`, no offset),
 optional `subject_id` (existing course or null), `location` (default empty, up to 240) and `note` (default empty, up to 500).
 Stored rows also include `exam_id`, `reader`, `created_at` and `updated_at`. Deleting a subject clears its association.

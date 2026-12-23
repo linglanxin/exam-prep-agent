@@ -6,7 +6,7 @@ from typing import Annotated
 from starlette.concurrency import run_in_threadpool
 from fastapi import APIRouter, Depends, Request
 from pydantic_core import PydanticCustomError
-from pydantic import BaseModel, Field, StringConstraints, field_validator
+from pydantic import BaseModel, Field, StringConstraints, field_validator, model_validator
 
 from app.core.errors import AppError
 from app.core.local_auth import verify_local_request
@@ -20,12 +20,21 @@ class Exam(BaseModel, extra="forbid", str_strip_whitespace=True):
     title: str = Field(min_length=1, max_length=160)
     subject_id: str | None = Field(None, min_length=1, max_length=160)
     exam_at: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$")
+    end_at: str | None = Field(None, pattern=r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$")
     location: str = Field("", max_length=240)
     note: str = Field("", max_length=500)
 
-    @field_validator("exam_at")
+    @model_validator(mode="after")
+    def check_order(self):
+        if self.end_at and self.end_at <= self.exam_at:
+            raise PydanticCustomError("exam_end","结束时间必须晚于开考时间")
+        return self
+
+    @field_validator("exam_at", "end_at")
     @classmethod
     def check_time(cls, value: str) -> str:
+        if value is None:
+            return value
         try:
             datetime.strptime(value, "%Y-%m-%dT%H:%M")
         except ValueError:
@@ -45,14 +54,14 @@ class Batch(BaseModel, extra="forbid"):
 def fields(db, exam):
     if exam.subject_id and not db.execute("SELECT 1 FROM subjects WHERE subject_id=?", (exam.subject_id,)).fetchone():
         raise AppError(400, "INVALID_REQUEST", "关联课程已移除，请重新选择")
-    return exam.subject_id, exam.title, exam.exam_at, exam.location, exam.note
+    return exam.subject_id, exam.title, exam.exam_at, exam.end_at, exam.location, exam.note
 
 
 def insert(db, reader, exam):
     now = utc_now_iso()
     return db.execute("""INSERT INTO exam_schedules
-        (exam_id,reader,subject_id,title,exam_at,location,note,created_at,updated_at)
-        VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(reader,title,exam_at) DO NOTHING RETURNING *""",
+        (exam_id,reader,subject_id,title,exam_at,end_at,location,note,created_at,updated_at)
+        VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(reader,title,exam_at) DO NOTHING RETURNING *""",
         (new_id("exam"), reader, *fields(db, exam), now, now)).fetchone()
 
 
@@ -103,7 +112,7 @@ def edit(exam_id: str, data: Single, request: Request):
     store = request.app.state.store
     with store._lock, store._conn as db:
         try:
-            row = db.execute("""UPDATE exam_schedules SET subject_id=?,title=?,exam_at=?,location=?,note=?,
+            row = db.execute("""UPDATE exam_schedules SET subject_id=?,title=?,exam_at=?,end_at=?,location=?,note=?,
                 updated_at=? WHERE exam_id=? AND reader=? RETURNING *""",
                 (*fields(db, data), utc_now_iso(), exam_id, data.reader)).fetchone()
         except sqlite3.IntegrityError:
