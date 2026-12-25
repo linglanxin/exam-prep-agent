@@ -58,8 +58,12 @@ npm --prefix renderer ci
 npm run dist:win
 ```
 
-当前源码版本为 2.0.2；本地构建输出为 `desktop/release/ExamPrepAgent-Setup-2.0.2-x64.exe`（不代表已在 Releases 发布）。客户端运行时优先读取 `CLOUD_HELPER_URL`，也可在打包前将服务地址写入 `desktop/electron/dist/cloud-config.local.json` 的 `cloudHelperUrl` 字段。默认连接 `http://127.0.0.1:18090`。请勿提交本地配置或密钥。
+当前源码版本为 2.0.3；本地构建输出为 `desktop/release/ExamPrepAgent-Setup-2.0.3-x64.exe`（不代表已在 Releases 发布）。客户端运行时优先读取 `CLOUD_HELPER_URL`，也可在打包前将服务地址写入 `desktop/electron/dist/cloud-config.local.json` 的 `cloudHelperUrl` 字段。默认连接 `http://127.0.0.1:18090`。请勿提交本地配置或密钥。
 
 ## License
 
 本项目采用 [MIT + NO CLAUDE License (MITNC-1.0)](./LICENSE)。
+
+## 本地期末工作区
+
+在桌面端「我的资料库 → 期末工作区」选择学期总目录；课程子文件夹使用 01 录音、02 课件及习题、03 往年试卷、04 AI 的分类，至少具备其中两类。可选的同级「期末突击复习」按对应课程提供 HTML 等阅读入口。同级可选的「期末完整复习资料」（可带工具名前缀）仅登记直接存放、按课程名命名的完整讲义 PDF、Markdown 或 HTML，不导入跨班对比资料。先预览再确认，之后点击「检查资料更新」获取变更。原文件保持在原位置，不自动转写或上传。目录标签不代表老师确认范围，核对范围来源后再手动标记。可选择单份 PDF 或 Markdown 明确加入本地可检索资料库；其他文件通过系统默认应用打开。考前顺序使用本机「考试倒计时」中已有的日程；未匹配到资料的考试也显示，不推测考试范围。

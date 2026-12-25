@@ -1,5 +1,6 @@
 import {installExamPortal} from "./examPortal";
 import {installScan} from "./folderScan";
+import {installFinals} from "./finalsWorkspace";
 import {installConnections} from "./connections";
 import { app, BrowserWindow, ipcMain, Menu, protocol, safeStorage, session, shell } from "electron";
 import { ChildProcess, spawn } from "node:child_process";
@@ -63,7 +64,9 @@ interface CachedSession {
 let sidecarProcess: ChildProcess | null = null;
 let sidecarLogFd: number | null = null;
 let mainWindow: BrowserWindow | null = null;
-const resetScan=installScan(()=>mainWindow);
+const clearScans=installScan(()=>mainWindow);
+const clearFinals=installFinals(()=>mainWindow);
+const resetScan=()=>{ clearScans(); clearFinals(); };
 let closeExamPortal=()=>{};
 let resetConnections=()=>{};
 

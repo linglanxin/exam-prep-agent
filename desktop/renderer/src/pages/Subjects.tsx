@@ -2,6 +2,7 @@ import { ArrowUpRight, Search, BookMarked, Camera, FileText, Hash, ListChecks, P
 import { FormEvent, useEffect, useRef, useState } from "react";
 import { ApiClientError, api } from "@/lib/api";
 import {Shelf} from "@/components/Shelf";
+import FinalsWorkspace from "@/components/FinalsWorkspace";
 import { LibrarySearch } from "@/components/LibrarySearch";
 import type { LibraryHit, SubjectItem } from "@/lib/types";
 
@@ -197,6 +198,7 @@ export function Subjects({ exams=[],now=Date.now(),reader, offlineMode, onSelect
         </button>
       </div>
 
+      <FinalsWorkspace key={reader} reader={reader} subjects={subjects} exams={exams} now={now} onLibraryChange={loadSubjects}/>
       {!showModal && notice && <p role="status" className="mb-3 text-sm text-ink-600">{notice}</p>}
       {subjects.length > 0 && <LibrarySearch subjects={subjects} onOpen={onSelectSubject} />}
       {!!subjects.length && <Shelf browsing={setBrowsing} reader={reader} subjects={subjects} open={onSelectSubject} refresh={loadSubjects}/>}

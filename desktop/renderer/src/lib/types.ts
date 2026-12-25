@@ -250,6 +250,7 @@ declare global {
   interface Window {
     desktopBridge?: {
       examPortal?: (op:"open"|"extract"|"close",url?:string)=>Promise<import("../../../electron/examTable").ExamFields[]|undefined>;
+      finals?: (op:"load"|"preview"|"refresh"|"apply"|"open"|"read",reader:string,value?:string)=>Promise<unknown>;
       scanFolder?: (op:"read"|"choose",id?:string)=>Promise<unknown>;
       studyBridge?: (op:string,value?:unknown)=>Promise<unknown>;
       getRuntimeConfig: () => Promise<RuntimeConfig>;
